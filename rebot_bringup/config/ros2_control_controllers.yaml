@@ -122,13 +122,12 @@ gravity_compensation_controller:
   ros__parameters:
     joints: [joint1, joint2, joint3, joint4, joint5, joint6]
     rated_torques: [9.0, 9.0, 9.0, 3.0, 3.0, 3.0]
-    torque_limit_ratio: 0.8
+    torque_limit_ratio: 1.0  # = rated torque; the corrected model needs up to ~7.4 N*m on joint3
     # First hardware runs: start at 0.3 and ramp up (see README).
     gravity_scale: 1.0
-    # Per-joint factors on top of gravity_scale. The URDF masses are too low for
-    # the real arm; values hand-tuned on the B601-DM (2026-12-15). Good near the
-    # tuned poses only; past vertical, joint2 does not hold (needs identification).
-    gravity_scales: [1.0, 0.8, 2.5, 3.5, 1.0, 1.0]
+    # Per-joint factors on top of gravity_scale. 1.0: the URDF link masses were
+    # corrected from a calibration on the B601-DM (2026-12-15, rebot_gravity_calib).
+    gravity_scales: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     kd_damping: 0.2
     base_link: base_link
     # gripper_link is fixed to link6, so the gripper mass is part of the model.
@@ -145,13 +144,13 @@ mit_trajectory_controller:
     use_gravity_ff: true
     gravity_scale: 1.00
     rated_torques: [9.0, 9.0, 9.0, 3.0, 3.0, 3.0]
-    torque_limit_ratio: 0.50
+    torque_limit_ratio: 1.0  # = rated torque; the corrected model needs up to ~7.4 N*m on joint3
     path_tolerance: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2]
     goal_tolerance: [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
     goal_time_tolerance: 3.0
     goal_settle_time: 0.3
     base_link: base_link
-    tip_link: link6
+    tip_link: gripper_link
 
 joint_impedance_controller:
   ros__parameters:
