@@ -78,6 +78,9 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_damiao_protocol test/test_damiao_protocol.cpp)
   target_link_libraries(test_damiao_protocol damiao_driver)
+
+  ament_add_gtest(test_command_limiter test/test_command_limiter.cpp)
+  target_include_directories(test_command_limiter PRIVATE include)
 endif()
 
 ament_package()

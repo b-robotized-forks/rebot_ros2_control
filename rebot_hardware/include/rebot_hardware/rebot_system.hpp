@@ -61,7 +61,9 @@ constexpr char HW_IF_MISSED_REPLIES[] = "missed_replies";
 ///                    activate_timeout_ms, enable_retries
 ///  per-joint <param>: motor_id, feedback_id, motor_model, kp, kd,
 ///                     mechanical_reduction, position_offset,
-///                     min_position, max_position
+///                     min_position, max_position, max_velocity,
+///                     max_position_error, max_position_error_below
+///                     (see command_limiter.hpp)
 class ReBotSystemHardware : public hardware_interface::SystemInterface
 {
 public:
@@ -105,6 +107,11 @@ private:
     /// Software position limits in joint space, clamped in write().
     double min_position{0.0};
     double max_position{0.0};
+    /// Ramp and lag limits for the sent position command (0 = off),
+    /// see command_limiter.hpp.
+    double max_velocity{0.0};
+    double max_position_error{0.0};
+    double max_position_error_below{0.0};
   };
 
   /// Best-effort disable of every motor (activation, error and shutdown
@@ -130,6 +137,8 @@ private:
   std::vector<double> hw_states_rotor_temperature_;
   std::vector<double> hw_states_fault_code_;
   std::vector<double> hw_states_missed_replies_;
+  // Position command sent last cycle (joint space), start of the ramp.
+  std::vector<double> last_position_command_;
 
   // Consecutive write cycles without feedback, per motor.
   std::vector<unsigned int> missed_replies_;

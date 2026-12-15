@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "rebot_hardware/rebot_system.hpp"
+#include "rebot_hardware/command_limiter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -81,6 +82,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
   hw_commands_kd_.assign(n, std::numeric_limits<double>::quiet_NaN());
   hw_commands_effort_.assign(n, std::numeric_limits<double>::quiet_NaN());
   hw_states_position_.assign(n, 0.0);
+  last_position_command_.assign(n, 0.0);
   hw_states_velocity_.assign(n, 0.0);
   hw_states_effort_.assign(n, 0.0);
   hw_states_mos_temperature_.assign(n, std::numeric_limits<double>::quiet_NaN());
@@ -169,6 +171,18 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
       }
       cfg.min_position = param_or(p, "min_position", min_pos);
       cfg.max_position = param_or(p, "max_position", max_pos);
+      cfg.max_velocity = param_or(p, "max_velocity", 0.0);
+      cfg.max_position_error = param_or(p, "max_position_error", 0.0);
+      cfg.max_position_error_below = param_or(p, "max_position_error_below", 0.0);
+      if (cfg.max_velocity < 0.0 || cfg.max_position_error < 0.0 ||
+        cfg.max_position_error_below < 0.0)
+      {
+        RCLCPP_FATAL(
+          logger_,
+          "Joint '%s': max_velocity, max_position_error(_below) must be >= 0.",
+          joint.name.c_str());
+        return hardware_interface::CallbackReturn::ERROR;
+      }
       if (cfg.min_position >= cfg.max_position) {
         RCLCPP_FATAL(
           logger_, "Joint '%s': min_position (%.3f) >= max_position (%.3f).", joint.name.c_str(),
@@ -250,6 +264,9 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
     }
 
     hw_commands_position_[i] = hw_states_position_[i];
+    // Start the ramp at the clamped measured position, never at a stale value.
+    last_position_command_[i] =
+      std::clamp(hw_states_position_[i], cfg.min_position, cfg.max_position);
     hw_commands_velocity_[i] = std::numeric_limits<double>::quiet_NaN();
     hw_commands_kp_[i] = std::numeric_limits<double>::quiet_NaN();
     hw_commands_kd_[i] = std::numeric_limits<double>::quiet_NaN();
@@ -414,19 +431,30 @@ hardware_interface::return_type ReBotSystemHardware::read(
 }
 
 hardware_interface::return_type ReBotSystemHardware::write(
-  const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
+  const rclcpp::Time & /*time*/, const rclcpp::Duration & period)
 {
+  const double dt = period.seconds();
   for (size_t i = 0; i < joints_.size(); ++i) {
     const JointConfig & cfg = joints_[i];
     // NaN commands fall back to safe defaults (see class docs).
     double pos_cmd = hw_commands_position_[i];
     if (std::isnan(pos_cmd)) {pos_cmd = hw_states_position_[i];}
-    // Software limits: clamp in joint space before conversion.
-    pos_cmd = std::clamp(pos_cmd, cfg.min_position, cfg.max_position);
-
-    const double vel_cmd = std::isnan(hw_commands_velocity_[i]) ? 0.0 : hw_commands_velocity_[i];
     const double kp = std::isnan(hw_commands_kp_[i]) ?
       cfg.kp : std::clamp(hw_commands_kp_[i], damiao::kKpMin, damiao::kKpMax);
+    // With kp = 0 (e.g. gravity compensation) the position term is unused:
+    // follow the measured position so a later kp > 0 starts its ramp there.
+    const double previous = kp > 0.0 ? last_position_command_[i] : hw_states_position_[i];
+    // Safety limits for every controller: position range, ramp, lag.
+    const CommandLimits limits{
+      cfg.min_position, cfg.max_position, cfg.max_velocity, cfg.max_position_error,
+      cfg.max_position_error_below};
+    pos_cmd = limit_position_command(pos_cmd, previous, hw_states_position_[i], dt, limits);
+    last_position_command_[i] = pos_cmd;
+
+    double vel_cmd = std::isnan(hw_commands_velocity_[i]) ? 0.0 : hw_commands_velocity_[i];
+    if (cfg.max_velocity > 0.0) {
+      vel_cmd = std::clamp(vel_cmd, -cfg.max_velocity, cfg.max_velocity);
+    }
     const double kd = std::isnan(hw_commands_kd_[i]) ?
       cfg.kd : std::clamp(hw_commands_kd_[i], damiao::kKdMin, damiao::kKdMax);
     const double tau_cmd = std::isnan(hw_commands_effort_[i]) ? 0.0 : hw_commands_effort_[i];

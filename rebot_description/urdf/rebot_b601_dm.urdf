@@ -506,7 +506,7 @@
       xyz="1 0 0" />
     <limit
       lower="0"
-      upper="0.0715"
+      upper="0.050"
       effort="100"
       velocity="15" />
   </joint>
@@ -564,7 +564,7 @@
       xyz="1 0 0" />
     <limit
       lower="0"
-      upper="0.0715"
+      upper="0.050"
       effort="100"
       velocity="15" />
     <!-- Both fingers are driven by one motor + rack-and-pinion linkage. -->

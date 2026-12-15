@@ -13,9 +13,14 @@
 
   <!-- One joint entry: interfaces + Damiao motor parameters.
        reduction/offset: motor_position = joint_position * reduction + offset.
-       kp/kd are the MIT-mode gains sent with every command frame. -->
+       kp/kd are the MIT-mode gains sent with every command frame.
+       max_velocity / max_position_error: safety limits the hardware plugin
+       applies to every position command, from any controller (0 = off).
+       A jump in the command becomes a ramp at max_velocity (joint units/s);
+       the command never gets further than max_position_error from the
+       measured position. See rebot_hardware/command_limiter.hpp. -->
   <xacro:macro name="rebot_joint"
-               params="name motor_id motor_model kp kd pos_min pos_max mock reduction:=1.0 offset:=0.0">
+               params="name motor_id motor_model kp kd pos_min pos_max mock reduction:=1.0 offset:=0.0 max_velocity:=0.0 max_position_error:=0.0 max_position_error_below:=0.0">
     <joint name="${name}">
       <!-- Full Damiao MIT command tuple. NaN = "not set": position holds the
            measured value, velocity/effort fall back to 0, kp/kd to the
@@ -38,6 +43,9 @@
         <param name="kd">${kd}</param>
         <param name="mechanical_reduction">${reduction}</param>
         <param name="position_offset">${offset}</param>
+        <param name="max_velocity">${max_velocity}</param>
+        <param name="max_position_error">${max_position_error}</param>
+        <param name="max_position_error_below">${max_position_error_below}</param>
       </xacro:unless>
     </joint>
   </xacro:macro>
@@ -78,26 +86,38 @@
            in prepare_command_mode_switch(), so "gripper_joint1/position"
            would otherwise be mis-attributed to "joint1" and the gripper
            controller would fail to activate in mock mode. -->
+      <!-- Safety (2026-12-15: a 0 -> 0.07 m step drove the fingers at full
+           torque into the open end and broke the side parts):
+           pos_max 0.050 = upstream's validated stroke (arm_self_test.py),
+           21.5 mm before full open (0.0715) so the fingers cannot leave the
+           mechanism; 10 mm/s ramp (0 -> 0.05 m in 5 s). Opening: command at
+           most 5 mm ahead of the fingers (about 2.8 N*m motor torque at
+           kp 8). Closing: up to 15 mm (about 8.4 N*m, motor max 10 N*m), so
+           the gripper can still close fully against friction. -->
       <xacro:rebot_joint name="gripper_joint1" motor_id="7" motor_model="4310"
-                         kp="8.0" kd="1.0" pos_min="0.0" pos_max="0.0715"
-                         reduction="-69.93" mock="${use_mock_hardware}"/>
+                         kp="8.0" kd="1.0" pos_min="0.0" pos_max="0.050"
+                         reduction="-69.93" max_velocity="0.01"
+                         max_position_error="0.005" max_position_error_below="0.015"
+                         mock="${use_mock_hardware}"/>
 
-      <xacro:rebot_joint name="joint1" motor_id="1" motor_model="4340P"
+      <!-- Arm: no command step faster than 1.0 rad/s (joint1-3) or
+           1.5 rad/s (joint4-6). MoveIt plans at most 0.4 / 0.6 rad/s. -->
+      <xacro:rebot_joint name="joint1" motor_id="1" motor_model="4340P" max_velocity="1.0"
                          kp="120.0" kd="5.0" pos_min="-2.8" pos_max="2.8"
                          mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint2" motor_id="2" motor_model="4340P"
+      <xacro:rebot_joint name="joint2" motor_id="2" motor_model="4340P" max_velocity="1.0"
                          kp="120.0" kd="5.0" pos_min="-3.14" pos_max="0.0"
                          mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint3" motor_id="3" motor_model="4340P"
+      <xacro:rebot_joint name="joint3" motor_id="3" motor_model="4340P" max_velocity="1.0"
                          kp="120.0" kd="5.0" pos_min="-3.14" pos_max="0.0"
                          mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint4" motor_id="4" motor_model="4310"
+      <xacro:rebot_joint name="joint4" motor_id="4" motor_model="4310" max_velocity="1.5"
                          kp="18.0" kd="5.0" pos_min="-1.87" pos_max="1.57"
                          mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint5" motor_id="5" motor_model="4310"
+      <xacro:rebot_joint name="joint5" motor_id="5" motor_model="4310" max_velocity="1.5"
                          kp="18.0" kd="3.0" pos_min="-1.57" pos_max="1.57"
                          mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint6" motor_id="6" motor_model="4310"
+      <xacro:rebot_joint name="joint6" motor_id="6" motor_model="4310" max_velocity="1.5"
                          kp="18.0" kd="3.0" pos_min="-3.14" pos_max="3.14"
                          mock="${use_mock_hardware}"/>
     </ros2_control>
