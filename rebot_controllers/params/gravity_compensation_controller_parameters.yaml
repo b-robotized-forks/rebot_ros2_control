@@ -15,6 +15,10 @@ gravity_compensation_controller:
     type: double
     default_value: 1.0
     description: "Overall scaling of g(q). Ramp up from ~0.3 during first hardware tests."
+  gravity_scales:
+    type: double_array
+    default_value: []
+    description: "Optional per-joint factor on g(q), multiplied with gravity_scale. Empty = 1.0 for every joint; otherwise one value per joint. Tunable at runtime."
   kd_damping:
     type: double
     default_value: 0.2

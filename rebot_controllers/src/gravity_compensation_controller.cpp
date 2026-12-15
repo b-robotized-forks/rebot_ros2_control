@@ -131,8 +131,9 @@ controller_interface::return_type GravityCompensationController::update(
 
   for (size_t i = 0; i < n; ++i) {
     const double limit = params_.torque_limit_ratio * params_.rated_torques[i];
-    const double tau =
-      std::clamp(params_.gravity_scale * gravity_torques_[i], -limit, limit);
+    const double scale = params_.gravity_scale *
+      (params_.gravity_scales.size() == n ? params_.gravity_scales[i] : 1.0);
+    const double tau = std::clamp(scale * gravity_torques_[i], -limit, limit);
     command_handles_.position[i].get().set_value(positions_[i]);
     command_handles_.velocity[i].get().set_value(0.0);
     command_handles_.kp[i].get().set_value(0.0);
