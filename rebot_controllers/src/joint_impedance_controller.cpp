@@ -154,7 +154,8 @@ controller_interface::CallbackReturn JointImpedanceController::on_deactivate(
   return controller_interface::CallbackReturn::SUCCESS;
 }
 
-controller_interface::return_type JointImpedanceController::update_reference_from_subscribers()
+controller_interface::return_type JointImpedanceController::update_reference_from_subscribers(
+  const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
   // Not chained: take the latest topic reference (if any).
   const auto ref = *reference_buffer_.readFromRT();
