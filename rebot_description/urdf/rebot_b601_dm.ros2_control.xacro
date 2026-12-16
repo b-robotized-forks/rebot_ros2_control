@@ -88,15 +88,18 @@
            controller would fail to activate in mock mode. -->
       <!-- Safety (2026-12-15: a 0 -> 0.07 m step drove the fingers at full
            torque into the open end and broke the side parts):
-           pos_max 0.050 = upstream's validated stroke (arm_self_test.py),
-           21.5 mm before full open (0.0715) so the fingers cannot leave the
-           mechanism; 10 mm/s ramp (0 -> 0.05 m in 5 s). Opening: command at
+           pos_max 0.0715 = full mechanical stroke (user decision 2026-12-16:
+           the danger was the speed, not the end position); 10 mm/s ramp
+           (0 -> 0.0715 m in about 7 s). Opening: command at
            most 5 mm ahead of the fingers (about 2.8 N*m motor torque at
            kp 8). Closing: up to 15 mm (about 8.4 N*m, motor max 10 N*m), so
-           the gripper can still close fully against friction. -->
+           the gripper can still close fully against friction.
+           offset 2.448 rad: motor angle at fully closed, measured 2026-12-16
+           after the rack was re-meshed (read -0.035 m with offset 0;
+           0.035 * 69.93 = 2.448). Re-measure after any gripper repair. -->
       <xacro:rebot_joint name="gripper_joint1" motor_id="7" motor_model="4310"
-                         kp="8.0" kd="1.0" pos_min="0.0" pos_max="0.050"
-                         reduction="-69.93" max_velocity="0.01"
+                         kp="8.0" kd="1.0" pos_min="0.0" pos_max="0.0715"
+                         reduction="-69.93" offset="2.448" max_velocity="0.01"
                          max_position_error="0.005" max_position_error_below="0.015"
                          mock="${use_mock_hardware}"/>
 

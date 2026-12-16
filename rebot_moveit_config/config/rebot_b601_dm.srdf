@@ -50,7 +50,7 @@
   </group_state>
 
   <group_state name="open" group="gripper">
-    <joint name="gripper_joint1" value="0.050"/>
+    <joint name="gripper_joint1" value="0.0715"/>
   </group_state>
 
   <group_state name="closed" group="gripper">
