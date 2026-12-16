@@ -28,8 +28,10 @@ struct CommandLimits
 /// Return the position command to send this cycle.
 /// target: the controller's command; previous: the command sent last cycle;
 /// measured: the joint position; dt: cycle time in seconds.
-/// A jump in target becomes a ramp at max_velocity, and the result never
-/// leaves [min_position, max_position].
+/// A jump in target becomes a ramp at max_velocity. The target is clamped to
+/// [min_position, max_position]; the ramp and lag limits are applied last and
+/// always win, so a joint that starts outside the range is brought back
+/// slowly instead of with one step.
 inline double limit_position_command(
   double target, double previous, double measured, double dt, const CommandLimits & l)
 {
@@ -42,8 +44,7 @@ inline double limit_position_command(
   const double inf = std::numeric_limits<double>::infinity();
   const double above = l.max_position_error > 0.0 ? l.max_position_error : inf;
   const double below = l.max_position_error_below > 0.0 ? l.max_position_error_below : above;
-  out = std::clamp(out, measured - below, measured + above);
-  return std::clamp(out, l.min_position, l.max_position);
+  return std::clamp(out, measured - below, measured + above);
 }
 
 }  // namespace rebot_hardware

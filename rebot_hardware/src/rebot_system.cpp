@@ -264,9 +264,9 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
     }
 
     hw_commands_position_[i] = hw_states_position_[i];
-    // Start the ramp at the clamped measured position, never at a stale value.
-    last_position_command_[i] =
-      std::clamp(hw_states_position_[i], cfg.min_position, cfg.max_position);
+    // Start the ramp at the measured position, never at a stale or clamped
+    // value: a joint outside its range is then ramped back, not stepped.
+    last_position_command_[i] = hw_states_position_[i];
     hw_commands_velocity_[i] = std::numeric_limits<double>::quiet_NaN();
     hw_commands_kp_[i] = std::numeric_limits<double>::quiet_NaN();
     hw_commands_kd_[i] = std::numeric_limits<double>::quiet_NaN();
