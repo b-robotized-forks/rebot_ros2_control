@@ -92,15 +92,16 @@
            the danger was the speed, not the end position); 10 mm/s ramp
            (0 -> 0.0715 m in about 7 s). Opening: command at
            most 5 mm ahead of the fingers (about 2.8 N*m motor torque at
-           kp 8). Closing: up to 15 mm (about 8.4 N*m, motor max 10 N*m), so
-           the gripper can still close fully against friction.
+           kp 8). Closing: at most 3 mm (about 1.7 N*m). 2026-12-16: at 15 mm
+           (about 8.4 N*m, rated 3 N*m) a grasp to 0.0 on a carrot kept pushing as
+           the fingers gave way and broke a finger.
            offset 2.448 rad: motor angle at fully closed, measured 2026-12-16
            after the rack was re-meshed (read -0.035 m with offset 0;
            0.035 * 69.93 = 2.448). Re-measure after any gripper repair. -->
       <xacro:rebot_joint name="gripper_joint1" motor_id="7" motor_model="4310"
                          kp="8.0" kd="1.0" pos_min="0.0" pos_max="0.0715"
                          reduction="-69.93" offset="2.448" max_velocity="0.01"
-                         max_position_error="0.005" max_position_error_below="0.015"
+                         max_position_error="0.005" max_position_error_below="0.003"
                          mock="${use_mock_hardware}"/>
 
       <!-- Arm: no command step faster than 1.0 rad/s (joint1-3) or

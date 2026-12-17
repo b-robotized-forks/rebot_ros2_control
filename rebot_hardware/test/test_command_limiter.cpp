@@ -12,7 +12,7 @@ using rebot_hardware::limit_position_command;
 namespace
 {
 // Gripper as configured in rebot_b601_dm.ros2_control.xacro.
-const CommandLimits kGripper{0.0, 0.0715, 0.01, 0.005, 0.015};
+const CommandLimits kGripper{0.0, 0.0715, 0.01, 0.005, 0.003};
 constexpr double kDt = 0.01;  // 100 Hz
 }  // namespace
 
@@ -43,14 +43,14 @@ TEST(CommandLimiter, BlockedJointLimitsCommandLag)
   EXPECT_NEAR(cmd, 0.025, 1e-12);
 }
 
-TEST(CommandLimiter, GripperClosesWithMoreLagThanItOpens)
+TEST(CommandLimiter, GripperSqueezeIsCappedWhenClosing)
 {
-  // Fingers held at 0.0267 m, goal 0.0 (close): command may get 15 mm ahead.
+  // Fingers held at 0.0267 m (on an object), goal 0.0 (close): command at most 3 mm ahead.
   double cmd = 0.0267;
   for (int i = 0; i < 1000; ++i) {
     cmd = limit_position_command(0.0, cmd, 0.0267, kDt, kGripper);
   }
-  EXPECT_NEAR(cmd, 0.0117, 1e-12);
+  EXPECT_NEAR(cmd, 0.0237, 1e-12);
   // Free fingers still close fully, at the same 10 mm/s ramp.
   EXPECT_NEAR(limit_position_command(0.0, 0.0267, 0.0267, kDt, kGripper), 0.0266, 1e-12);
 }
