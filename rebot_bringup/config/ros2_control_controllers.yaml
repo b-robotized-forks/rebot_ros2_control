@@ -95,7 +95,7 @@ joint_trajectory_controller:
 # ==============================================================================
 # Parallel gripper: GripperCommand action on
 # /gripper_controller/gripper_cmd (position in metres, 0.0 closed, 0.0715 open;
-# the hardware clamps at 0.0715 and ramps at 10 mm/s, see the ros2_control xacro;
+# the hardware clamps at 0.0715 and ramps at 20 mm/s, see the ros2_control xacro;
 # gripper_joint2 mimics gripper_joint1 in the URDF)
 # ==============================================================================
 

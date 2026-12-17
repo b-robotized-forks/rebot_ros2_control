@@ -89,19 +89,25 @@
       <!-- Safety (2026-12-15: a 0 -> 0.07 m step drove the fingers at full
            torque into the open end and broke the side parts):
            pos_max 0.0715 = full mechanical stroke (user decision 2026-12-16:
-           the danger was the speed, not the end position); 10 mm/s ramp
-           (0 -> 0.0715 m in about 7 s). Opening: command at
+           the danger was the speed, not the end position); 20 mm/s ramp
+           since 2026-12-17 (0 -> 0.0715 m in about 3.6 s, was 10 mm/s). Opening: command at
            most 5 mm ahead of the fingers (about 2.8 N*m motor torque at
-           kp 8). Closing: at most 3 mm (about 1.7 N*m). 2026-12-16: at 15 mm
+           kp 8). Closing: at most 0.5 mm (about 0.28 N*m, about 20 N at the
+           fingers). 2026-12-17: 3 mm (about 1.7 N*m, about 117 N at the
+           fingers) damaged new printed fingers and pierced a cucumber.
+           2026-12-16: at 15 mm
            (about 8.4 N*m, rated 3 N*m) a grasp to 0.0 on a carrot kept pushing as
            the fingers gave way and broke a finger.
+           kd 0.2 and ramp 20 mm/s since 2026-12-17: measured closing speed
+           about 8 mm/s at the 0.5 mm cap (friction uses most of the push),
+           opening 20 mm/s. kd 1.0 closed at about 4 mm/s.
            offset 2.448 rad: motor angle at fully closed, measured 2026-12-16
            after the rack was re-meshed (read -0.035 m with offset 0;
            0.035 * 69.93 = 2.448). Re-measure after any gripper repair. -->
       <xacro:rebot_joint name="gripper_joint1" motor_id="7" motor_model="4310"
-                         kp="8.0" kd="1.0" pos_min="0.0" pos_max="0.0715"
-                         reduction="-69.93" offset="2.448" max_velocity="0.01"
-                         max_position_error="0.005" max_position_error_below="0.003"
+                         kp="8.0" kd="0.2" pos_min="0.0" pos_max="0.0715"
+                         reduction="-69.93" offset="2.448" max_velocity="0.02"
+                         max_position_error="0.005" max_position_error_below="0.0005"
                          mock="${use_mock_hardware}"/>
 
       <!-- Arm: no command step faster than 1.0 rad/s (joint1-3) or
