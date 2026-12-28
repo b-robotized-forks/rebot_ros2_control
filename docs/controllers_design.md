@@ -14,6 +14,22 @@ Each joint exports the full Damiao MIT five-value command tuple. When an interfa
 
 The hardware `write()` clamps the joint-space position, velocity and torque, and `kp/kd`, to their software limits.
 
+### Diagnostic state interfaces
+
+The driver adds these state interfaces to each joint. They are not in the URDF:
+
+| Interface | Meaning |
+| :--- | :--- |
+| `<joint>/mos_temperature` | MOSFET temperature (°C) |
+| `<joint>/rotor_temperature` | Motor coil temperature (°C) |
+| `<joint>/fault_code` | Motor status code. `0x8` or higher is a fault (see [Damiao motor protocol](damiao_protocol_notes.md)) |
+| `<joint>/missed_replies` | Write cycles since the last motor feedback |
+
+- `joint_state_broadcaster` publishes them on `/dynamic_joint_states`.
+- The temperatures and `fault_code` are `NaN` until the first feedback.
+- They are not available with mock hardware or in Gazebo.
+- Do not declare them in the URDF. The driver then stops with an error at startup.
+
 ---
 
 ## 2. Controller list

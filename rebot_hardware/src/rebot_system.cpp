@@ -120,29 +120,15 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
           joint.state_interfaces.begin(), joint.state_interfaces.end(),
           [name](const hardware_interface::InterfaceInfo & iface) {return iface.name == name;});
       };
-    const auto is_known_state_if = [](const std::string & name) {
-        return name == hardware_interface::HW_IF_POSITION ||
-               name == hardware_interface::HW_IF_VELOCITY ||
-               name == hardware_interface::HW_IF_EFFORT ||
-               name == HW_IF_MOS_TEMPERATURE ||
-               name == HW_IF_ROTOR_TEMPERATURE ||
-               name == HW_IF_FAULT_CODE ||
-               name == HW_IF_MISSED_REPLIES;
-      };
-    const bool state_ok =
+    const bool state_ok = joint.state_interfaces.size() == 3 &&
       has_state_if(hardware_interface::HW_IF_POSITION) &&
       has_state_if(hardware_interface::HW_IF_VELOCITY) &&
-      has_state_if(hardware_interface::HW_IF_EFFORT) &&
-      std::all_of(
-        joint.state_interfaces.begin(), joint.state_interfaces.end(),
-        [&is_known_state_if](const hardware_interface::InterfaceInfo & iface) {
-          return is_known_state_if(iface.name);
-        });
+      has_state_if(hardware_interface::HW_IF_EFFORT);
     if (!state_ok) {
       RCLCPP_FATAL(
         logger_,
-        "Joint '%s' must declare position/velocity/effort state interfaces "
-        "(and optional diagnostic interfaces).",
+        "Joint '%s' must have exactly the state interfaces position/velocity/effort. "
+        "The driver adds the diagnostic interfaces.",
         joint.name.c_str());
       return hardware_interface::CallbackReturn::ERROR;
     }
@@ -247,10 +233,11 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_configure(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
   fetch_state_handles();
-  // No temperature is known before the first feedback.
+  // Not known before the first feedback.
   for (const StateHandles & handles : state_handles_) {
     write_state(handles.mos_temperature, std::numeric_limits<double>::quiet_NaN());
     write_state(handles.rotor_temperature, std::numeric_limits<double>::quiet_NaN());
+    write_state(handles.fault_code, std::numeric_limits<double>::quiet_NaN());
   }
 
   const bool use_socketcan =
@@ -393,24 +380,37 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_error(
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
+std::vector<hardware_interface::InterfaceDescription>
+ReBotSystemHardware::export_unlisted_state_interface_descriptions()
+{
+  std::vector<hardware_interface::InterfaceDescription> descriptions;
+  for (const auto & joint : info_.joints) {
+    for (const char * name :
+      {HW_IF_MOS_TEMPERATURE, HW_IF_ROTOR_TEMPERATURE, HW_IF_FAULT_CODE, HW_IF_MISSED_REPLIES})
+    {
+      hardware_interface::InterfaceInfo interface_info;
+      interface_info.name = name;
+      descriptions.emplace_back(joint.name, interface_info);
+    }
+  }
+  return descriptions;
+}
+
 void ReBotSystemHardware::fetch_state_handles()
 {
   state_handles_.clear();
   for (const auto & joint : info_.joints) {
-    const auto required = [&](const char * name) {
+    const auto handle = [&](const char * name) {
         return get_state_interface_handle(joint.name + "/" + name);
       };
-    const auto optional = [&](const char * name) {
-        return has_state(joint.name + "/" + name) ? required(name) : nullptr;
-      };
     StateHandles handles;
-    handles.position = required(hardware_interface::HW_IF_POSITION);
-    handles.velocity = required(hardware_interface::HW_IF_VELOCITY);
-    handles.effort = required(hardware_interface::HW_IF_EFFORT);
-    handles.mos_temperature = optional(HW_IF_MOS_TEMPERATURE);
-    handles.rotor_temperature = optional(HW_IF_ROTOR_TEMPERATURE);
-    handles.fault_code = optional(HW_IF_FAULT_CODE);
-    handles.missed_replies = optional(HW_IF_MISSED_REPLIES);
+    handles.position = handle(hardware_interface::HW_IF_POSITION);
+    handles.velocity = handle(hardware_interface::HW_IF_VELOCITY);
+    handles.effort = handle(hardware_interface::HW_IF_EFFORT);
+    handles.mos_temperature = handle(HW_IF_MOS_TEMPERATURE);
+    handles.rotor_temperature = handle(HW_IF_ROTOR_TEMPERATURE);
+    handles.fault_code = handle(HW_IF_FAULT_CODE);
+    handles.missed_replies = handle(HW_IF_MISSED_REPLIES);
     state_handles_.push_back(handles);
   }
 }
@@ -418,7 +418,7 @@ void ReBotSystemHardware::fetch_state_handles()
 void ReBotSystemHardware::write_state(
   const hardware_interface::StateInterface::SharedPtr & handle, double value)
 {
-  if (handle) {set_state(handle, value, false);}
+  set_state(handle, value, false);
 }
 
 std::vector<hardware_interface::CommandInterface> ReBotSystemHardware::export_command_interfaces()

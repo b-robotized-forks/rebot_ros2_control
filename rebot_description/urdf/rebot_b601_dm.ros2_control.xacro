@@ -43,21 +43,8 @@
       <state_interface name="effort">
         <param name="initial_value">0.0</param>
       </state_interface>
-      <!-- Read-only hardware diagnostics exported via DynamicJointState -->
-      <xacro:unless value="${sim_gazebo}">
-        <state_interface name="mos_temperature">
-          <param name="initial_value">0.0</param>
-        </state_interface>
-        <state_interface name="rotor_temperature">
-          <param name="initial_value">0.0</param>
-        </state_interface>
-        <state_interface name="fault_code">
-          <param name="initial_value">0.0</param>
-        </state_interface>
-        <state_interface name="missed_replies">
-          <param name="initial_value">0.0</param>
-        </state_interface>
-      </xacro:unless>
+      <!-- The hardware plugin adds its diagnostic state interfaces itself
+           (see rebot_system.hpp). -->
       <xacro:unless value="${mock or sim_gazebo}">
         <param name="motor_id">${motor_id}</param>
         <param name="motor_model">${motor_model}</param>

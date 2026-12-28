@@ -88,6 +88,10 @@ public:
   hardware_interface::CallbackReturn on_error(
     const rclcpp_lifecycle::State & previous_state) override;
 
+  /// Add the diagnostic state interfaces (temperatures, fault code, missed
+  /// replies) of every joint. The URDF does not declare them.
+  std::vector<hardware_interface::InterfaceDescription>
+  export_unlisted_state_interface_descriptions() override;
   std::vector<hardware_interface::CommandInterface> export_command_interfaces() override;
 
   hardware_interface::return_type prepare_command_mode_switch(
@@ -126,8 +130,7 @@ private:
     double max_effort{0.0};
   };
 
-  /// State interfaces of one joint. The framework creates them from the URDF.
-  /// Diagnostic handles are null when the URDF does not declare them.
+  /// State interfaces of one joint, created by the framework.
   struct StateHandles
   {
     hardware_interface::StateInterface::SharedPtr position;
@@ -143,7 +146,7 @@ private:
   void fetch_state_handles();
 
   /// Write a state without waiting for its lock. If the lock is taken, the
-  /// old value stays for one cycle. Null handles are skipped.
+  /// old value stays for one cycle.
   void write_state(
     const hardware_interface::StateInterface::SharedPtr & handle, double value);
 
