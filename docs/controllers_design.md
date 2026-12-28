@@ -1,38 +1,38 @@
-# 控制器架构设计（`rebot_controllers`）
+# Controller architecture design (`rebot_controllers`)
 
-## 1. 硬件命令接口与 NaN 安全语义
+## 1. Hardware command interfaces and NaN safety semantics
 
-每个关节导出完整的达妙 MIT 五元组命令接口。当某接口为 `NaN`（未被写入或控制器停用）时，硬件层自动回退到安全默认值；`ReBotSystemHardware::perform_command_mode_switch()` 会在任意控制器停用时将释放的接口统一复位为 `NaN`，保证切换无力矩突跳：
+Each joint exports the full Damiao MIT five-value command tuple. When an interface is `NaN` (not written, or its controller is inactive), the hardware layer uses a safe default value. When a controller is deactivated, `ReBotSystemHardware::perform_command_mode_switch()` resets all released interfaces to `NaN`, so that the switch causes no torque jump:
 
-| 接口 | 含义 | `NaN` 回退语义 |
+| Interface | Meaning | Behavior for `NaN` |
 | :--- | :--- | :--- |
-| `<joint>/position` | 目标位置 `p_des` (rad / m) | 保持上一次发送的位置（`kp=0` 时为当前测量位置） |
-| `<joint>/velocity` | 目标速度 `v_des` (rad/s) | `0` |
-| `<joint>/kp` | 位置刚度 `[0, 500]` | URDF 默认 `kp` |
-| `<joint>/kd` | 速度阻尼 `[0, 5]` | URDF 默认 `kd` |
-| `<joint>/effort` | 前馈力矩 `t_ff` (N·m) | `0` |
+| `<joint>/position` | Target position `p_des` (rad / m) | Hold the last sent position (the measured position if `kp=0`) |
+| `<joint>/velocity` | Target velocity `v_des` (rad/s) | `0` |
+| `<joint>/kp` | Position stiffness `[0, 500]` | Default `kp` from the URDF |
+| `<joint>/kd` | Velocity damping `[0, 5]` | Default `kd` from the URDF |
+| `<joint>/effort` | Feed-forward torque `t_ff` (N·m) | `0` |
 
-硬件 `write()` 统一执行关节空间位置、速度、力矩及 `kp/kd` 软限位钳位。
+The hardware `write()` clamps the joint-space position, velocity and torque, and `kp/kd`, to their software limits.
 
 ---
 
-## 2. 控制器清单
+## 2. Controller list
 
-以下 5 个自定义臂部控制器均占用 `joint1 ~ joint6` 完整 MIT 五元组，彼此互斥（同一时刻仅可激活 1 个），与常驻的 `joint_state_broadcaster`、`gripper_controller` 兼容，也可随时切换至官方 `joint_trajectory_controller`：
+The 5 custom arm controllers below each claim the full MIT tuple of `joint1` to `joint6`. They are mutually exclusive: only 1 can be active at a time. They are compatible with the always-active `joint_state_broadcaster` and `gripper_controller`. You can also switch to the official `joint_trajectory_controller` at any time:
 
-| 控制器 | 基类 | 输入接口 | 控制律与特性 |
+| Controller | Base class | Input | Control law and features |
 | :--- | :--- | :--- | :--- |
-| `MitTrajectoryController`（默认） | `ControllerInterface` | Action `~/follow_joint_trajectory` | 五次 Hermite 样条（缺加速度/速度时自动降级三次/线性）+ KDL 重力前馈 `g(q)` + 路径/目标容差校验，直接对接 MoveIt 2 |
-| `GravityCompensationController` | `ControllerInterface` | 无（内部 KDL `g(q)`） | `kp=0, kd=kd_damping, t_ff=clamp(s·g(q))`，用于零重力拖动示教；实时发布 `~/gravity_torques` |
-| `JointImpedanceController` | `ChainableControllerInterface` | 参考接口 `<ctrl>/<joint>/position` 或 Topic `~/reference` | 支持 `onboard`（电机板载 MIT 闭环 + 重力前馈，推荐）与 `software`（100 Hz 软件力矩闭环）双模式 |
-| `TeleopStreamController` | `ControllerInterface` | Topic `~/commands` (`Float64MultiArray`) | 双积分速度/加速度限幅平滑；指令超时后锁存当前位置并提升 `kd` 阻尼保护 |
-| `MitJointController` | `ControllerInterface` | Topic `~/commands` (`rebot_msgs/MitJointCommand`) | 达妙 MIT 五元组直通，适合底层测试与自定义外环 |
+| `MitTrajectoryController` (default) | `ControllerInterface` | Action `~/follow_joint_trajectory` | Quintic Hermite spline (falls back to cubic / linear when acceleration / velocity is missing) + KDL gravity feed-forward `g(q)` + path / goal tolerance checks; connects directly to MoveIt 2 |
+| `GravityCompensationController` | `ControllerInterface` | None (internal KDL `g(q)`) | `kp=0, kd=kd_damping, t_ff=clamp(s·g(q))` for zero-gravity hand guiding; publishes `~/gravity_torques` in real time |
+| `JointImpedanceController` | `ChainableControllerInterface` | Reference interface `<ctrl>/<joint>/position` or topic `~/reference` | Two modes: `onboard` (MIT loop on the motor + gravity feed-forward, recommended) and `software` (100 Hz torque loop in software) |
+| `TeleopStreamController` | `ControllerInterface` | Topic `~/commands` (`Float64MultiArray`) | Double-integrator smoothing with velocity / acceleration limits; after a command timeout, it latches the current position and increases the `kd` damping for protection |
+| `MitJointController` | `ControllerInterface` | Topic `~/commands` (`rebot_msgs/MitJointCommand`) | Passthrough of the Damiao MIT tuple, for low-level tests and custom outer loops |
 
-> **重力前馈（KDL）**：基于 `kdl_parser` + `KDL::ChainDynParam::JntToGravity`，默认链为 `base_link -> gripper_link`（计入夹爪本体质量），并支持通过 `payload_mass` / `payload_com` 参数补偿额外末端负载。
+> **Gravity feed-forward (KDL)**: based on `kdl_parser` + `KDL::ChainDynParam::JntToGravity`. The default chain is `base_link -> gripper_link` (includes the mass of the gripper body). The parameters `payload_mass` / `payload_com` compensate an additional load at the end effector.
 
 ---
 
-## 3. 实时与安全约定
+## 3. Real-time and safety conventions
 
-- **零分配实时环**：`update()` 内无动态内存分配与锁阻塞；非 RT 回调通过 `realtime_tools::RealtimeBuffer` 传递指令，状态发布使用 `RealtimePublisher`，参数热更新使用 `generate_parameter_library`。
-- **平滑切入/切出**：`on_activate()` 读取当前关节状态初始化参考值防止跳变；`on_deactivate()` 与硬件 `perform_command_mode_switch()` 双重保障释放接口复位为 `NaN`。
+- **Allocation-free real-time loop**: `update()` does no dynamic memory allocation and does not block on locks. Non-RT callbacks pass commands through `realtime_tools::RealtimeBuffer`, states are published with `RealtimePublisher`, and parameters are updated at runtime with `generate_parameter_library`.
+- **Smooth activation / deactivation**: `on_activate()` initializes the references from the current joint states to prevent jumps. `on_deactivate()` and the hardware `perform_command_mode_switch()` both reset the released interfaces to `NaN` (double protection).
