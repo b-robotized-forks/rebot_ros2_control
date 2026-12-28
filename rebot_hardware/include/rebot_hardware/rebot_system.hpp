@@ -177,9 +177,6 @@ private:
   std::vector<unsigned int> missed_replies_;
   unsigned int comm_error_threshold_{10};
 
-  // Throttling counter for hot-path error logs.
-  unsigned int error_log_counter_{0};
-
   std::string transport_type_{"auto"};
   std::string can_interface_;
   std::string serial_port_;

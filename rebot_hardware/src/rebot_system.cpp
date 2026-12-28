@@ -368,7 +368,6 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
   }
 
   std::fill(missed_replies_.begin(), missed_replies_.end(), 0u);
-  error_log_counter_ = 0;
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -459,11 +458,9 @@ int ReBotSystemHardware::apply_feedback(const damiao::CanFrame & frame)
     set_state(names.fault_code, static_cast<double>(fb.error));
     set_state(names.missed_replies, 0.0);
     if (damiao::is_fault(fb.error)) {
-      if (error_log_counter_++ % 100 == 0) {
-        RCLCPP_ERROR(
-          logger_, "Joint '%s' (motor 0x%02X) fault 0x%X.", info_.joints[i].name.c_str(),
-          cfg.motor_id, fb.error);
-      }
+      RCLCPP_ERROR(
+        logger_, "Joint '%s' (motor 0x%02X) fault 0x%X.", info_.joints[i].name.c_str(),
+        cfg.motor_id, fb.error);
       return -2;
     }
     return static_cast<int>(i);
@@ -485,11 +482,9 @@ hardware_interface::return_type ReBotSystemHardware::read(
   }
   for (size_t i = 0; i < joints_.size(); ++i) {
     if (missed_replies_[i] > comm_error_threshold_) {
-      if (error_log_counter_++ % 100 == 0) {
-        RCLCPP_ERROR(
-          logger_, "Joint '%s' (motor 0x%02X): %u cycles without feedback.",
-          info_.joints[i].name.c_str(), joints_[i].motor_id, missed_replies_[i]);
-      }
+      RCLCPP_ERROR(
+        logger_, "Joint '%s' (motor 0x%02X): %u cycles without feedback.",
+        info_.joints[i].name.c_str(), joints_[i].motor_id, missed_replies_[i]);
       return hardware_interface::return_type::ERROR;
     }
   }
@@ -547,10 +542,8 @@ hardware_interface::return_type ReBotSystemHardware::write(
       const JointCommand command = limited_command(i, period.seconds());
       const SendResult result = send_command(joints_[i], command);
       if (result == SendResult::kError) {
-        if (error_log_counter_++ % 100 == 0) {
-          RCLCPP_ERROR(
-            logger_, "Joint '%s': sending the command failed.", info_.joints[i].name.c_str());
-        }
+        RCLCPP_ERROR(
+          logger_, "Joint '%s': sending the command failed.", info_.joints[i].name.c_str());
         return hardware_interface::return_type::ERROR;
       }
       if (result == SendResult::kSent) {
