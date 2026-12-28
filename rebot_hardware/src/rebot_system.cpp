@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "rebot_hardware/rebot_system.hpp"
-#include "rebot_hardware/command_limiter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -42,6 +41,12 @@ double param_or(
 {
   const auto it = params.find(key);
   return it == params.end() ? fallback : std::stod(it->second);
+}
+
+/// NaN means "not set": use the fallback.
+double value_or(double value, double fallback)
+{
+  return std::isnan(value) ? fallback : value;
 }
 
 }  // namespace
@@ -188,13 +193,13 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
       if (!joint.command_interfaces[0].max.empty()) {
         max_pos = std::stod(joint.command_interfaces[0].max);
       }
-      cfg.min_position = param_or(p, "min_position", min_pos);
-      cfg.max_position = param_or(p, "max_position", max_pos);
-      cfg.max_velocity = param_or(p, "max_velocity", 0.0);
-      cfg.max_position_error = param_or(p, "max_position_error", 0.0);
-      cfg.max_position_error_below = param_or(p, "max_position_error_below", 0.0);
-      if (cfg.max_velocity < 0.0 || cfg.max_position_error < 0.0 ||
-        cfg.max_position_error_below < 0.0)
+      cfg.command_limits.min_position = param_or(p, "min_position", min_pos);
+      cfg.command_limits.max_position = param_or(p, "max_position", max_pos);
+      cfg.command_limits.max_velocity = param_or(p, "max_velocity", 0.0);
+      cfg.command_limits.max_position_error = param_or(p, "max_position_error", 0.0);
+      cfg.command_limits.max_position_error_below = param_or(p, "max_position_error_below", 0.0);
+      if (cfg.command_limits.max_velocity < 0.0 || cfg.command_limits.max_position_error < 0.0 ||
+        cfg.command_limits.max_position_error_below < 0.0)
       {
         RCLCPP_FATAL(
           logger_,
@@ -202,10 +207,10 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
           joint.name.c_str());
         return hardware_interface::CallbackReturn::ERROR;
       }
-      if (cfg.min_position >= cfg.max_position) {
+      if (cfg.command_limits.min_position >= cfg.command_limits.max_position) {
         RCLCPP_FATAL(
           logger_, "Joint '%s': min_position (%.3f) >= max_position (%.3f).", joint.name.c_str(),
-          cfg.min_position, cfg.max_position);
+          cfg.command_limits.min_position, cfg.command_limits.max_position);
         return hardware_interface::CallbackReturn::ERROR;
       }
 
@@ -489,60 +494,61 @@ hardware_interface::return_type ReBotSystemHardware::read(
   return hardware_interface::return_type::OK;
 }
 
+ReBotSystemHardware::JointCommand ReBotSystemHardware::limited_command(
+  size_t joint_index, double dt)
+{
+  const JointConfig & cfg = joints_[joint_index];
+  const InterfaceNames & names = interface_names_[joint_index];
+  const CommandLimits & limits = cfg.command_limits;
+  const double measured_position = get_state(names.position);
+
+  JointCommand command;
+  command.kp = std::clamp(
+    value_or(get_command(names.kp), cfg.kp), damiao::kKpMin, damiao::kKpMax);
+  command.kd = std::clamp(
+    value_or(get_command(names.kd), cfg.kd), damiao::kKdMin, damiao::kKdMax);
+  command.effort = std::clamp(
+    value_or(get_command(names.effort), 0.0), -cfg.max_effort, cfg.max_effort);
+  command.velocity = value_or(get_command(names.velocity), 0.0);
+  if (limits.max_velocity > 0.0) {
+    command.velocity = std::clamp(command.velocity, -limits.max_velocity, limits.max_velocity);
+  }
+
+  // With kp = 0 (e.g. gravity compensation) the position term is unused:
+  // follow the measured position so a later kp > 0 starts its ramp there.
+  const double previous =
+    command.kp > 0.0 ? last_position_command_[joint_index] : measured_position;
+  // NaN: hold the last sent position. Following the measured position
+  // instead gives no holding torque, and the arm sinks under gravity.
+  // The limits apply to every controller: position range, ramp, lag.
+  command.position = limit_position_command(
+    value_or(get_command(names.position), previous), previous, measured_position, dt, limits);
+  last_position_command_[joint_index] = command.position;
+  return command;
+}
+
+bool ReBotSystemHardware::send_command(const JointConfig & cfg, const JointCommand & command)
+{
+  // Virtual work: tau_joint = tau_motor * reduction.
+  return bridge_->send(
+    damiao::make_mit_frame(
+      cfg.motor_id, cfg.limits, command.position * cfg.reduction + cfg.offset,
+      command.velocity * cfg.reduction, command.kp, command.kd, command.effort / cfg.reduction));
+}
+
 hardware_interface::return_type ReBotSystemHardware::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & period)
 {
-  const double dt = period.seconds();
   for (size_t i = 0; i < joints_.size(); ++i) {
-    const JointConfig & cfg = joints_[i];
-    const InterfaceNames & names = interface_names_[i];
-    const double measured_position = get_state(names.position);
-    const double position_command = get_command(names.position);
-    const double velocity_command = get_command(names.velocity);
-    const double kp_command = get_command(names.kp);
-    const double kd_command = get_command(names.kd);
-    const double effort_command = get_command(names.effort);
-    // NaN commands fall back to safe defaults (see class docs).
-    const double kp = std::isnan(kp_command) ?
-      cfg.kp : std::clamp(kp_command, damiao::kKpMin, damiao::kKpMax);
-    // With kp = 0 (e.g. gravity compensation) the position term is unused:
-    // follow the measured position so a later kp > 0 starts its ramp there.
-    const double previous = kp > 0.0 ? last_position_command_[i] : measured_position;
-    // NaN: hold the last sent position. Following the measured position
-    // instead gives no holding torque, and the arm sinks under gravity.
-    double pos_cmd = std::isnan(position_command) ? previous : position_command;
-    // Safety limits for every controller: position range, ramp, lag.
-    const CommandLimits limits{
-      cfg.min_position, cfg.max_position, cfg.max_velocity, cfg.max_position_error,
-      cfg.max_position_error_below};
-    pos_cmd = limit_position_command(pos_cmd, previous, measured_position, dt, limits);
-    last_position_command_[i] = pos_cmd;
-
-    double vel_cmd = std::isnan(velocity_command) ? 0.0 : velocity_command;
-    if (cfg.max_velocity > 0.0) {
-      vel_cmd = std::clamp(vel_cmd, -cfg.max_velocity, cfg.max_velocity);
-    }
-    const double kd = std::isnan(kd_command) ?
-      cfg.kd : std::clamp(kd_command, damiao::kKdMin, damiao::kKdMax);
-    const double tau_cmd = std::isnan(effort_command) ?
-      0.0 : std::clamp(effort_command, -cfg.max_effort, cfg.max_effort);
-
-    // Joint space -> motor space (virtual work: tau_joint = tau_motor * reduction).
-    const double motor_pos = pos_cmd * cfg.reduction + cfg.offset;
-    const double motor_vel = vel_cmd * cfg.reduction;
-    const double motor_tau = tau_cmd / cfg.reduction;
-
-    const auto frame =
-      damiao::make_mit_frame(cfg.motor_id, cfg.limits, motor_pos, motor_vel, kp, kd, motor_tau);
-    if (!bridge_->send(frame)) {
+    if (!send_command(joints_[i], limited_command(i, period.seconds()))) {
       if (error_log_counter_++ % 100 == 0) {
         RCLCPP_ERROR(
-          logger_, "Joint '%s': serial write failed.", info_.joints[i].name.c_str());
+          logger_, "Joint '%s': sending the command failed.", info_.joints[i].name.c_str());
       }
       return hardware_interface::return_type::ERROR;
     }
     ++missed_replies_[i];
-    set_state(names.missed_replies, static_cast<double>(missed_replies_[i]));
+    set_state(interface_names_[i].missed_replies, static_cast<double>(missed_replies_[i]));
   }
   return hardware_interface::return_type::OK;
 }

@@ -29,6 +29,7 @@
 #include "rclcpp/duration.hpp"
 
 #include "rebot_hardware/can_transport.hpp"
+#include "rebot_hardware/command_limiter.hpp"
 #include "rebot_hardware/damiao_motor_driver.hpp"
 #include "rebot_hardware/serial_can_bridge.hpp"
 #include "rebot_hardware/socketcan_transport.hpp"
@@ -117,14 +118,8 @@ private:
     /// motor_position = joint_position * reduction + offset
     double reduction{1.0};
     double offset{0.0};
-    /// Software limits in joint space, clamped in write().
-    double min_position{0.0};
-    double max_position{0.0};
-    /// Ramp and lag limits for the sent position command (0 = off),
-    /// see command_limiter.hpp.
-    double max_velocity{0.0};
-    double max_position_error{0.0};
-    double max_position_error_below{0.0};
+    /// Joint-space limits for the sent command, see command_limiter.hpp.
+    CommandLimits command_limits;
     /// Joint-space effort limit, clamped in write().
     double max_effort{0.0};
   };
@@ -146,6 +141,25 @@ private:
     std::string fault_code;
     std::string missed_replies;
   };
+
+  /// Command of one joint (joint space, SI units).
+  struct JointCommand
+  {
+    double position;
+    double velocity;
+    double kp;
+    double kd;
+    double effort;
+  };
+
+  /// Read the command interfaces of a joint, replace NaN with the safe
+  /// defaults (see class docs) and apply the limits. Updates
+  /// last_position_command_, so call it once per cycle.
+  JointCommand limited_command(size_t joint_index, double dt);
+
+  /// Convert a joint command to motor space and send it. Returns false when
+  /// the transport cannot send the frame.
+  bool send_command(const JointConfig & cfg, const JointCommand & command);
 
   /// Best-effort disable of every motor (activation, error and shutdown
   /// paths). Never throws.
