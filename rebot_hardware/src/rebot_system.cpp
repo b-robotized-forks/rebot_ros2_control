@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
+#include "lifecycle_msgs/msg/state.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 namespace rebot_hardware
@@ -36,9 +37,6 @@ namespace
 {
 
 constexpr size_t kMaxRxFramesPerCycle = 64;
-
-// Status of a motor that is enabled and has no fault (D0 high nibble).
-constexpr uint8_t kMotorEnabled = 1;
 
 constexpr std::chrono::milliseconds kDisableTimeout{50};
 constexpr std::chrono::milliseconds kDisableRetryPeriod{10};
@@ -388,11 +386,10 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
     }
     bridge_->receive_for(rx, kMaxRxFramesPerCycle, activate_timeout_ms_);
 
-    if (bridge_->send(damiao::make_enable_frame(cfg.motor_id)) != SendResult::kSent) {
+    if (!enable_motor(i)) {
       disable_all_motors();
       return hardware_interface::CallbackReturn::ERROR;
     }
-    bridge_->receive_for(rx, kMaxRxFramesPerCycle, activate_timeout_ms_);
 
     RCLCPP_INFO(
       logger_, "Joint '%s' (motor 0x%02X) enabled at %.3f.", info_.joints[i].name.c_str(),
@@ -524,12 +521,25 @@ hardware_interface::return_type ReBotSystemHardware::read(
 {
   damiao::CanFrame rx[kMaxRxFramesPerCycle];
   const size_t got = bridge_->receive(rx, kMaxRxFramesPerCycle);
+  // Motors are disabled on purpose in the inactive state.
+  const bool active =
+    get_lifecycle_id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE;
   bool fault = false;
+  bool not_enabled = false;
   for (size_t f = 0; f < got; ++f) {
-    if (apply_feedback(rx[f]) == -2) {fault = true;}
+    const int joint = apply_feedback(rx[f]);
+    if (joint == -2) {
+      fault = true;
+    } else if (joint >= 0 && active && !damiao::is_enabled(rx[f].data[0] >> 4)) {
+      not_enabled = true;
+    }
   }
   if (fault) {
     error_reason_ = ErrorReason::kMotorFault;
+    return hardware_interface::return_type::ERROR;
+  }
+  if (not_enabled) {
+    error_reason_ = ErrorReason::kMotorNotEnabled;
     return hardware_interface::return_type::ERROR;
   }
   for (const unsigned int missed : missed_replies_) {
@@ -609,6 +619,44 @@ hardware_interface::return_type ReBotSystemHardware::write(
   return hardware_interface::return_type::OK;
 }
 
+bool ReBotSystemHardware::enable_motor(size_t joint_index)
+{
+  using Clock = std::chrono::steady_clock;
+  const JointConfig & cfg = joints_[joint_index];
+  const char * name = info_.joints[joint_index].name.c_str();
+  damiao::CanFrame rx[kMaxRxFramesPerCycle];
+  bool fault = false;
+
+  for (int attempt = 0; attempt < enable_retries_; ++attempt) {
+    if (bridge_->send(damiao::make_enable_frame(cfg.motor_id)) != SendResult::kSent) {
+      RCLCPP_ERROR(logger_, "Joint '%s': failed to send the enable command.", name);
+      return false;
+    }
+    const auto deadline = Clock::now() + std::chrono::milliseconds(activate_timeout_ms_);
+    while (Clock::now() < deadline) {
+      const size_t got = bridge_->receive_for(rx, kMaxRxFramesPerCycle, 1);
+      for (size_t f = 0; f < got; ++f) {
+        if (find_joint(rx[f]) != static_cast<int>(joint_index)) {continue;}
+        const uint8_t status = rx[f].data[0] >> 4;
+        if (damiao::is_enabled(status)) {return true;}
+        // Replies to the parameter writes look like status 0: ignore them.
+        if (damiao::is_fault(status)) {
+          apply_feedback(rx[f]);
+          fault = true;
+        }
+      }
+    }
+  }
+  if (fault) {
+    log_faults();
+  } else {
+    RCLCPP_ERROR(
+      logger_, "Joint '%s' (motor 0x%02X) did not confirm the enable command after %d attempts.",
+      name, cfg.motor_id, enable_retries_);
+  }
+  return false;
+}
+
 void ReBotSystemHardware::disable_all_motors()
 {
   if (!bridge_ || !bridge_->is_open()) {return;}
@@ -649,7 +697,7 @@ std::vector<bool> ReBotSystemHardware::confirm_disabled()
     for (size_t f = 0; f < got; ++f) {
       const int joint = find_joint(rx[f]);
       // Replies to older commands still report the motor as enabled.
-      if (joint >= 0 && (rx[f].data[0] >> 4) != kMotorEnabled) {confirmed[joint] = true;}
+      if (joint >= 0 && !damiao::is_enabled(rx[f].data[0] >> 4)) {confirmed[joint] = true;}
     }
   }
   return confirmed;
@@ -671,6 +719,16 @@ void ReBotSystemHardware::log_error_reason()
   switch (error_reason_) {
     case ErrorReason::kMotorFault:
       log_faults();
+      break;
+    case ErrorReason::kMotorNotEnabled:
+      for (size_t i = 0; i < joints_.size(); ++i) {
+        const double status = get_state(interface_names_[i].fault_code);
+        if (!std::isnan(status) && !damiao::is_enabled(static_cast<uint8_t>(status))) {
+          RCLCPP_ERROR(
+            logger_, "Joint '%s' (motor 0x%02X) is not enabled: it has no torque.",
+            info_.joints[i].name.c_str(), joints_[i].motor_id);
+        }
+      }
       break;
     case ErrorReason::kFeedbackLost:
       for (size_t i = 0; i < joints_.size(); ++i) {

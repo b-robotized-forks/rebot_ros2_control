@@ -12,6 +12,7 @@ endif()
 
 set(THIS_PACKAGE_INCLUDE_DEPENDS
   hardware_interface
+  lifecycle_msgs
   pluginlib
   rclcpp
   rclcpp_lifecycle
@@ -48,6 +49,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 target_link_libraries(${PROJECT_NAME} PUBLIC
   damiao_driver
   hardware_interface::hardware_interface
+  ${lifecycle_msgs_TARGETS}
   pluginlib::pluginlib
   rclcpp::rclcpp
   rclcpp_lifecycle::rclcpp_lifecycle

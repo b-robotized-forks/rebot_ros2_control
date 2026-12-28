@@ -22,7 +22,7 @@ The driver adds these state interfaces to each joint. They are not in the URDF:
 | :--- | :--- |
 | `<joint>/mos_temperature` | MOSFET temperature (°C) |
 | `<joint>/rotor_temperature` | Motor coil temperature (°C) |
-| `<joint>/fault_code` | Motor status code. `0x8` or higher is a fault (see [Damiao motor protocol](damiao_protocol_notes.md)) |
+| `<joint>/fault_code` | Motor status code. `0x0` is disabled, `0x1` is enabled, `0x8` or higher is a fault (see [Damiao motor protocol](damiao_protocol_notes.md)) |
 | `<joint>/missed_replies` | Write cycles since the last motor feedback |
 
 - `joint_state_broadcaster` publishes them on `/dynamic_joint_states`.

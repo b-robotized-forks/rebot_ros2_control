@@ -134,6 +134,8 @@ CanFrame make_pos_vel_frame(uint32_t motor_id, float position, float velocity)
 
 bool is_fault(uint8_t error_code) {return error_code >= 0x8;}
 
+bool is_enabled(uint8_t error_code) {return error_code == 0x1;}
+
 Feedback parse_feedback(const CanFrame & frame, const MotorLimits & limits)
 {
   Feedback fb;

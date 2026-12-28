@@ -101,7 +101,7 @@ CanFrame make_pos_vel_frame(uint32_t motor_id, float position, float velocity);
 struct Feedback
 {
   uint8_t motor_id{0};  ///< low 4 bits of the motor CAN id (D0 low nibble)
-  uint8_t error{0};     ///< fault code (D0 high nibble), 0/1 = no fault
+  uint8_t error{0};     ///< status (D0 high nibble): 0 disabled, 1 enabled, >= 8 fault
   double position{0.0};
   double velocity{0.0};
   double torque{0.0};
@@ -123,6 +123,9 @@ enum class FaultCode : uint8_t
 
 /// True when the code is one of the documented fault values (>= 0x8).
 bool is_fault(uint8_t error_code);
+
+/// True when the code reports an enabled motor without a fault.
+bool is_enabled(uint8_t error_code);
 
 /// Decode a feedback frame using the limits of the motor that sent it.
 Feedback parse_feedback(const CanFrame & frame, const MotorLimits & limits);

@@ -112,7 +112,7 @@ public:
 
 private:
   /// Why read() or write() returned an error.
-  enum class ErrorReason {kNone, kMotorFault, kFeedbackLost, kSendFailed};
+  enum class ErrorReason {kNone, kMotorFault, kMotorNotEnabled, kFeedbackLost, kSendFailed};
 
   /// Static per-joint configuration parsed from the URDF.
   struct JointConfig
@@ -165,6 +165,9 @@ private:
 
   /// Convert a joint command to motor space and send it.
   SendResult send_command(const JointConfig & cfg, const JointCommand & command);
+
+  /// Enable a motor and wait until it confirms. Tries enable_retries times.
+  bool enable_motor(size_t joint_index);
 
   /// Best-effort disable of every motor (activation and shutdown paths).
   /// Waits for the confirmation: not for the control loop. Never throws.

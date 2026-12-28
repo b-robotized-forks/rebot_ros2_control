@@ -171,6 +171,13 @@ TEST(ParseFeedback, FaultCodes)
   EXPECT_FALSE(damiao::is_fault(0x1));
 }
 
+TEST(ParseFeedback, OnlyStatusOneIsEnabled)
+{
+  EXPECT_TRUE(damiao::is_enabled(0x1));
+  EXPECT_FALSE(damiao::is_enabled(0x0));  // disabled
+  EXPECT_FALSE(damiao::is_enabled(0xB));  // fault
+}
+
 TEST(PosVelFrame, IdOffsetAndLittleEndianFloats)
 {
   const auto f = damiao::make_pos_vel_frame(0x04, 1.5f, -0.25f);
