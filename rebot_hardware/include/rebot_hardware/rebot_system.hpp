@@ -51,7 +51,7 @@ constexpr char HW_IF_MISSED_REPLIES[] = "missed_replies";
 ///
 /// Command interfaces per joint (the full Damiao MIT tuple). A NaN command
 /// means "not set" and falls back to a safe default in write():
-///   position -> hold current measured position
+///   position -> hold the last sent position (measured position if kp = 0)
 ///   velocity -> 0
 ///   kp / kd  -> URDF <param name="kp"/"kd"> defaults
 ///   effort   -> 0

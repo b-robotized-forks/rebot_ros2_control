@@ -6,7 +6,7 @@
 
 | 接口 | 含义 | `NaN` 回退语义 |
 | :--- | :--- | :--- |
-| `<joint>/position` | 目标位置 `p_des` (rad / m) | 保持当前测量位置 |
+| `<joint>/position` | 目标位置 `p_des` (rad / m) | 保持上一次发送的位置（`kp=0` 时为当前测量位置） |
 | `<joint>/velocity` | 目标速度 `v_des` (rad/s) | `0` |
 | `<joint>/kp` | 位置刚度 `[0, 500]` | URDF 默认 `kp` |
 | `<joint>/kd` | 速度阻尼 `[0, 5]` | URDF 默认 `kd` |

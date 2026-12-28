@@ -551,13 +551,14 @@ hardware_interface::return_type ReBotSystemHardware::write(
   for (size_t i = 0; i < joints_.size(); ++i) {
     const JointConfig & cfg = joints_[i];
     // NaN commands fall back to safe defaults (see class docs).
-    double pos_cmd = hw_commands_position_[i];
-    if (std::isnan(pos_cmd)) {pos_cmd = hw_states_position_[i];}
     const double kp = std::isnan(hw_commands_kp_[i]) ?
       cfg.kp : std::clamp(hw_commands_kp_[i], damiao::kKpMin, damiao::kKpMax);
     // With kp = 0 (e.g. gravity compensation) the position term is unused:
     // follow the measured position so a later kp > 0 starts its ramp there.
     const double previous = kp > 0.0 ? last_position_command_[i] : hw_states_position_[i];
+    // NaN: hold the last sent position. Following the measured position
+    // instead gives no holding torque, and the arm sinks under gravity.
+    double pos_cmd = std::isnan(hw_commands_position_[i]) ? previous : hw_commands_position_[i];
     // Safety limits for every controller: position range, ramp, lag.
     const CommandLimits limits{
       cfg.min_position, cfg.max_position, cfg.max_velocity, cfg.max_position_error,
