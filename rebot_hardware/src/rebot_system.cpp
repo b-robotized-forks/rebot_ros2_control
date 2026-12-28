@@ -294,6 +294,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
   for (size_t i = 0; i < joints_.size(); ++i) {
     const JointConfig & cfg = joints_[i];
     bool got_state = false;
+    bool fault = false;
 
     for (int attempt = 0; attempt < enable_retries_ && !got_state; ++attempt) {
       const auto probe =
@@ -305,15 +306,21 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
       }
       const size_t got = bridge_->receive_for(rx, kMaxRxFramesPerCycle, activate_timeout_ms_);
       for (size_t f = 0; f < got; ++f) {
-        if (apply_feedback(rx[f]) == static_cast<int>(i)) {got_state = true;}
+        const int joint = apply_feedback(rx[f]);
+        if (joint == static_cast<int>(i)) {got_state = true;}
+        if (joint == -2) {fault = true;}
       }
     }
     if (!got_state) {
-      RCLCPP_ERROR(
-        logger_,
-        "Joint '%s' (motor 0x%02X): no feedback after %d attempts. Check power, CAN wiring and "
-        "motor id.",
-        info_.joints[i].name.c_str(), cfg.motor_id, enable_retries_);
+      if (fault) {
+        log_faults();
+      } else {
+        RCLCPP_ERROR(
+          logger_,
+          "Joint '%s' (motor 0x%02X): no feedback after %d attempts. Check power, CAN wiring and "
+          "motor id.",
+          info_.joints[i].name.c_str(), cfg.motor_id, enable_retries_);
+      }
       disable_all_motors();
       return hardware_interface::CallbackReturn::ERROR;
     }
@@ -457,15 +464,23 @@ int ReBotSystemHardware::apply_feedback(const damiao::CanFrame & frame)
     set_state(names.rotor_temperature, static_cast<double>(fb.t_rotor));
     set_state(names.fault_code, static_cast<double>(fb.error));
     set_state(names.missed_replies, 0.0);
-    if (damiao::is_fault(fb.error)) {
-      RCLCPP_ERROR(
-        logger_, "Joint '%s' (motor 0x%02X) fault 0x%X.", info_.joints[i].name.c_str(),
-        cfg.motor_id, fb.error);
-      return -2;
-    }
-    return static_cast<int>(i);
+    return damiao::is_fault(fb.error) ? -2 : static_cast<int>(i);
   }
   return -1;
+}
+
+void ReBotSystemHardware::log_faults()
+{
+  for (size_t i = 0; i < joints_.size(); ++i) {
+    const double fault_code = get_state(interface_names_[i].fault_code);
+    if (std::isnan(fault_code)) {continue;}  // no feedback yet
+    const auto error = static_cast<uint8_t>(fault_code);
+    if (damiao::is_fault(error)) {
+      RCLCPP_ERROR(
+        logger_, "Joint '%s' (motor 0x%02X) fault 0x%X.", info_.joints[i].name.c_str(),
+        joints_[i].motor_id, error);
+    }
+  }
 }
 
 hardware_interface::return_type ReBotSystemHardware::read(
@@ -478,17 +493,20 @@ hardware_interface::return_type ReBotSystemHardware::read(
     if (apply_feedback(rx[f]) == -2) {fault = true;}
   }
   if (fault) {
+    log_faults();
     return hardware_interface::return_type::ERROR;
   }
+  bool feedback_lost = false;
   for (size_t i = 0; i < joints_.size(); ++i) {
     if (missed_replies_[i] > comm_error_threshold_) {
       RCLCPP_ERROR(
         logger_, "Joint '%s' (motor 0x%02X): %u cycles without feedback.",
         info_.joints[i].name.c_str(), joints_[i].motor_id, missed_replies_[i]);
-      return hardware_interface::return_type::ERROR;
+      feedback_lost = true;
     }
   }
-  return hardware_interface::return_type::OK;
+  return feedback_lost ? hardware_interface::return_type::ERROR :
+         hardware_interface::return_type::OK;
 }
 
 ReBotSystemHardware::JointCommand ReBotSystemHardware::limited_command(

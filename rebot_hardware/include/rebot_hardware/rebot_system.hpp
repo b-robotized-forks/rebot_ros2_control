@@ -164,8 +164,12 @@ private:
   void disable_all_motors();
 
   /// Update joint states from one decoded feedback frame. Returns the joint
-  /// index or -1 when the frame does not belong to a configured motor.
+  /// index, -1 when the frame does not belong to a configured motor, or -2
+  /// when the motor reports a fault.
   int apply_feedback(const damiao::CanFrame & frame);
+
+  /// Print an error for every motor whose last feedback reports a fault.
+  void log_faults();
 
   std::vector<JointConfig> joints_;
   std::vector<InterfaceNames> interface_names_;
