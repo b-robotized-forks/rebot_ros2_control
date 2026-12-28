@@ -15,8 +15,12 @@
 #ifndef REBOT_HARDWARE__REBOT_SYSTEM_HPP_
 #define REBOT_HARDWARE__REBOT_SYSTEM_HPP_
 
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "hardware_interface/handle.hpp"
@@ -159,9 +163,31 @@ private:
   /// Convert a joint command to motor space and send it.
   SendResult send_command(const JointConfig & cfg, const JointCommand & command);
 
-  /// Best-effort disable of every motor (activation, error and shutdown
-  /// paths). Never throws.
+  /// Best-effort disable of every motor (activation and shutdown paths).
+  /// Waits for the confirmation: not for the control loop. Never throws.
   void disable_all_motors();
+
+  /// Send the disable command once to every motor. Does not wait.
+  void send_disable_commands();
+
+  /// Wait until every motor confirms that it is disabled, and repeat the
+  /// command for the missing ones. Prints the motors that do not confirm.
+  /// Does not change the states.
+  void confirm_disabled();
+
+  /// Let the worker confirm the disabled motors and close the connection.
+  /// Does not wait: on_error() runs in the control loop.
+  void request_disconnect();
+
+  /// Wait until the worker has closed the connection. Returns false on timeout.
+  bool wait_for_worker();
+
+  /// Worker thread: does the calls of on_error() that can block.
+  void run_worker();
+
+  /// Joint index of the motor that sent the frame, or -1 when the frame does
+  /// not belong to a configured motor.
+  int find_joint(const damiao::CanFrame & frame) const;
 
   /// Update joint states from one decoded feedback frame. Returns the joint
   /// index, -1 when the frame does not belong to a configured motor, or -2
@@ -189,6 +215,13 @@ private:
   int enable_retries_{5};
 
   std::unique_ptr<CanTransport> bridge_;
+
+  std::thread worker_;
+  std::mutex worker_mutex_;
+  std::condition_variable worker_cv_;
+  std::atomic<bool> disconnect_requested_{false};  // true until the connection is closed
+  bool worker_stop_{false};  // guarded by worker_mutex_
+
   rclcpp::Logger logger_{rclcpp::get_logger("ReBotSystemHardware")};
 };
 

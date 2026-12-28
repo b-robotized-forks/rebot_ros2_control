@@ -16,10 +16,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -33,6 +36,14 @@ namespace
 {
 
 constexpr size_t kMaxRxFramesPerCycle = 64;
+
+// Status of a motor that is enabled and has no fault (D0 high nibble).
+constexpr uint8_t kMotorEnabled = 1;
+
+constexpr std::chrono::milliseconds kDisableTimeout{50};
+constexpr std::chrono::milliseconds kDisableRetryPeriod{10};
+constexpr std::chrono::milliseconds kWorkerPollPeriod{10};
+constexpr std::chrono::seconds kWorkerTimeout{10};
 
 /// Fetch a parameter from a map, returning `fallback` when absent.
 double param_or(
@@ -53,6 +64,14 @@ double value_or(double value, double fallback)
 
 ReBotSystemHardware::~ReBotSystemHardware()
 {
+  // The worker finishes an open request, then stops.
+  {
+    std::lock_guard<std::mutex> lock(worker_mutex_);
+    worker_stop_ = true;
+  }
+  worker_cv_.notify_all();
+  if (worker_.joinable()) {worker_.join();}
+
   // Safety net for unclean shutdown (e.g. Ctrl+C without lifecycle
   // transitions): make sure no motor is left holding torque.
   disable_all_motors();
@@ -240,12 +259,16 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
   } else {
     bridge_ = std::make_unique<SerialCanBridge>();
   }
+  worker_ = std::thread(&ReBotSystemHardware::run_worker, this);
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
 hardware_interface::CallbackReturn ReBotSystemHardware::on_configure(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  // After an error, the worker can still use the old connection.
+  if (!wait_for_worker()) {return hardware_interface::CallbackReturn::ERROR;}
+
   // Not known before the first feedback.
   for (const InterfaceNames & names : interface_names_) {
     set_state(names.mos_temperature, std::numeric_limits<double>::quiet_NaN());
@@ -274,6 +297,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_configure(
 hardware_interface::CallbackReturn ReBotSystemHardware::on_cleanup(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  if (!wait_for_worker()) {return hardware_interface::CallbackReturn::ERROR;}
   disable_all_motors();
   bridge_->close();
   return hardware_interface::CallbackReturn::SUCCESS;
@@ -389,6 +413,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_deactivate(
 hardware_interface::CallbackReturn ReBotSystemHardware::on_shutdown(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  if (!wait_for_worker()) {return hardware_interface::CallbackReturn::ERROR;}
   disable_all_motors();
   bridge_->close();
   return hardware_interface::CallbackReturn::SUCCESS;
@@ -398,8 +423,9 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_error(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
   RCLCPP_ERROR(logger_, "Hardware error: disabling all motors and closing the bridge.");
-  disable_all_motors();
-  bridge_->close();
+  // This can run in the control loop: the worker does everything that can wait.
+  send_disable_commands();
+  request_disconnect();
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -444,29 +470,38 @@ hardware_interface::return_type ReBotSystemHardware::perform_command_mode_switch
   return hardware_interface::return_type::OK;
 }
 
-int ReBotSystemHardware::apply_feedback(const damiao::CanFrame & frame)
+int ReBotSystemHardware::find_joint(const damiao::CanFrame & frame) const
 {
   for (size_t i = 0; i < joints_.size(); ++i) {
-    const JointConfig & cfg = joints_[i];
     // Feedback frames arrive with the motor's MasterID AND repeat the low
     // nibble of the slave CAN id in byte 0; require both to match so unrelated
     // CAN traffic (e.g., parameter replies) cannot be mis-attributed.
-    if (frame.id != cfg.feedback_id || (frame.data[0] & 0x0F) != (cfg.motor_id & 0x0F)) {
-      continue;
+    if (
+      frame.id == joints_[i].feedback_id &&
+      (frame.data[0] & 0x0F) == (joints_[i].motor_id & 0x0F))
+    {
+      return static_cast<int>(i);
     }
-    const auto fb = damiao::parse_feedback(frame, cfg.limits);
-    missed_replies_[i] = 0;
-    const InterfaceNames & names = interface_names_[i];
-    set_state(names.position, (fb.position - cfg.offset) / cfg.reduction);
-    set_state(names.velocity, fb.velocity / cfg.reduction);
-    set_state(names.effort, fb.torque * cfg.reduction);
-    set_state(names.mos_temperature, static_cast<double>(fb.t_mos));
-    set_state(names.rotor_temperature, static_cast<double>(fb.t_rotor));
-    set_state(names.fault_code, static_cast<double>(fb.error));
-    set_state(names.missed_replies, 0.0);
-    return damiao::is_fault(fb.error) ? -2 : static_cast<int>(i);
   }
   return -1;
+}
+
+int ReBotSystemHardware::apply_feedback(const damiao::CanFrame & frame)
+{
+  const int joint = find_joint(frame);
+  if (joint < 0) {return -1;}
+  const JointConfig & cfg = joints_[joint];
+  const InterfaceNames & names = interface_names_[joint];
+  const auto fb = damiao::parse_feedback(frame, cfg.limits);
+  missed_replies_[joint] = 0;
+  set_state(names.position, (fb.position - cfg.offset) / cfg.reduction);
+  set_state(names.velocity, fb.velocity / cfg.reduction);
+  set_state(names.effort, fb.torque * cfg.reduction);
+  set_state(names.mos_temperature, static_cast<double>(fb.t_mos));
+  set_state(names.rotor_temperature, static_cast<double>(fb.t_rotor));
+  set_state(names.fault_code, static_cast<double>(fb.error));
+  set_state(names.missed_replies, 0.0);
+  return damiao::is_fault(fb.error) ? -2 : joint;
 }
 
 void ReBotSystemHardware::log_faults()
@@ -580,10 +615,90 @@ hardware_interface::return_type ReBotSystemHardware::write(
 void ReBotSystemHardware::disable_all_motors()
 {
   if (!bridge_ || !bridge_->is_open()) {return;}
-  damiao::CanFrame rx[kMaxRxFramesPerCycle];
-  for (const auto & cfg : joints_) {
+  send_disable_commands();
+  confirm_disabled();
+}
+
+void ReBotSystemHardware::send_disable_commands()
+{
+  for (const JointConfig & cfg : joints_) {
     bridge_->send(damiao::make_disable_frame(cfg.motor_id));
-    bridge_->receive_for(rx, kMaxRxFramesPerCycle, 5);
+  }
+}
+
+void ReBotSystemHardware::confirm_disabled()
+{
+  using Clock = std::chrono::steady_clock;
+  const auto deadline = Clock::now() + kDisableTimeout;
+  auto next_retry = Clock::now() + kDisableRetryPeriod;
+  std::vector<bool> confirmed(joints_.size(), false);
+  const auto all_confirmed = [&confirmed] {
+      return std::all_of(confirmed.begin(), confirmed.end(), [](bool c) {return c;});
+    };
+
+  bool connected = true;
+  damiao::CanFrame rx[kMaxRxFramesPerCycle];
+  while (connected && !all_confirmed() && Clock::now() < deadline) {
+    if (Clock::now() >= next_retry) {
+      next_retry += kDisableRetryPeriod;
+      for (size_t i = 0; i < joints_.size(); ++i) {
+        if (!confirmed[i]) {
+          connected &= bridge_->send(damiao::make_disable_frame(joints_[i].motor_id)) !=
+            SendResult::kError;
+        }
+      }
+    }
+    const size_t got = bridge_->receive_for(rx, kMaxRxFramesPerCycle, 1);
+    for (size_t f = 0; f < got; ++f) {
+      const int joint = find_joint(rx[f]);
+      // Replies to older commands still report the motor as enabled.
+      if (joint >= 0 && (rx[f].data[0] >> 4) != kMotorEnabled) {confirmed[joint] = true;}
+    }
+  }
+
+  for (size_t i = 0; i < joints_.size(); ++i) {
+    if (!confirmed[i]) {
+      RCLCPP_ERROR(
+        logger_, "Joint '%s' (motor 0x%02X) did not confirm the disable command.",
+        info_.joints[i].name.c_str(), joints_[i].motor_id);
+    }
+  }
+}
+
+void ReBotSystemHardware::request_disconnect()
+{
+  // No lock and no allocation. A missed wake-up costs one poll period.
+  disconnect_requested_ = true;
+  worker_cv_.notify_one();
+}
+
+bool ReBotSystemHardware::wait_for_worker()
+{
+  std::unique_lock<std::mutex> lock(worker_mutex_);
+  const bool idle =
+    worker_cv_.wait_for(lock, kWorkerTimeout, [this] {return !disconnect_requested_;});
+  if (!idle) {
+    RCLCPP_ERROR(logger_, "The old connection is still not closed. Try again later.");
+  }
+  return idle;
+}
+
+void ReBotSystemHardware::run_worker()
+{
+  std::unique_lock<std::mutex> lock(worker_mutex_);
+  while (true) {
+    worker_cv_.wait_for(
+      lock, kWorkerPollPeriod, [this] {return disconnect_requested_ || worker_stop_;});
+    if (disconnect_requested_) {
+      lock.unlock();
+      confirm_disabled();
+      bridge_->close();
+      lock.lock();
+      disconnect_requested_ = false;
+      worker_cv_.notify_all();
+    } else if (worker_stop_) {
+      return;
+    }
   }
 }
 

@@ -141,6 +141,8 @@ void SerialCanBridge::close()
 {
   std::lock_guard<std::mutex> lock(mutex_);
   if (fd_ >= 0) {
+    // Drop unsent data, otherwise ::close() can wait for it.
+    ::tcflush(fd_, TCOFLUSH);
     ::close(fd_);
     fd_ = -1;
   }
