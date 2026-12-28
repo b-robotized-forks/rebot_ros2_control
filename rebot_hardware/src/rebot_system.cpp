@@ -267,9 +267,12 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_configure(
   // After an error, the worker can still use the old connection.
   if (!wait_for_worker()) {return hardware_interface::CallbackReturn::ERROR;}
   error_reason_ = ErrorReason::kNone;
+  // read() already checks the counters in the inactive state.
+  std::fill(missed_replies_.begin(), missed_replies_.end(), 0u);
 
-  // Not known before the first feedback.
   for (const InterfaceNames & names : interface_names_) {
+    set_state(names.missed_replies, 0.0);
+    // Not known before the first feedback.
     set_state(names.mos_temperature, std::numeric_limits<double>::quiet_NaN());
     set_state(names.rotor_temperature, std::numeric_limits<double>::quiet_NaN());
     set_state(names.fault_code, std::numeric_limits<double>::quiet_NaN());
