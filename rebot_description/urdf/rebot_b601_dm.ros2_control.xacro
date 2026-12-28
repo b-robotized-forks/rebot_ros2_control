@@ -3,7 +3,8 @@
   ros2_control description for the reBot Arm B601-DM (Damiao motor version).
 
   use_mock_hardware=true  -> mock_components/GenericSystem (no hardware)
-  use_mock_hardware=false -> rebot_hardware/ReBotSystemHardware (USB-CAN bridge)
+  sim_gazebo=true         -> gz_ros2_control/GazeboSimSystem (Gazebo simulation)
+  otherwise               -> rebot_hardware/ReBotSystemHardware (USB-CAN bridge)
 
   Joint-to-motor mapping, kp/kd defaults and limit conventions come from the
   official reBot SDK config (reBotArm_control_py/config/rebotarm_dm.yaml),
@@ -20,7 +21,7 @@
        the command never gets further than max_position_error from the
        measured position. See rebot_hardware/command_limiter.hpp. -->
   <xacro:macro name="rebot_joint"
-               params="name motor_id motor_model kp kd pos_min pos_max mock reduction:=1.0 offset:=0.0 max_velocity:=0.0 max_position_error:=0.0 max_position_error_below:=0.0">
+               params="name motor_id motor_model kp kd pos_min pos_max mock sim_gazebo:=false reduction:=1.0 offset:=0.0 initial_pos:=0.0 max_velocity:=0.0 max_position_error:=0.0 max_position_error_below:=0.0">
     <joint name="${name}">
       <!-- Full Damiao MIT command tuple. NaN = "not set": position holds the
            measured value, velocity/effort fall back to 0, kp/kd to the
@@ -33,10 +34,31 @@
       <command_interface name="kp"/>
       <command_interface name="kd"/>
       <command_interface name="effort"/>
-      <state_interface name="position"/>
-      <state_interface name="velocity"/>
-      <state_interface name="effort"/>
-      <xacro:unless value="${mock}">
+      <state_interface name="position">
+        <param name="initial_value">${initial_pos}</param>
+      </state_interface>
+      <state_interface name="velocity">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="effort">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <!-- Read-only hardware diagnostics exported via DynamicJointState -->
+      <xacro:unless value="${sim_gazebo}">
+        <state_interface name="mos_temperature">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="rotor_temperature">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="fault_code">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="missed_replies">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+      </xacro:unless>
+      <xacro:unless value="${mock or sim_gazebo}">
         <param name="motor_id">${motor_id}</param>
         <param name="motor_model">${motor_model}</param>
         <param name="kp">${kp}</param>
@@ -51,26 +73,32 @@
   </xacro:macro>
 
   <xacro:macro name="rebot_b601_dm_ros2_control"
-               params="name use_mock_hardware serial_port:=/dev/ttyACM0 baud_rate:=921600">
+               params="name prefix:='' use_mock_hardware:=true sim_gazebo:=false can_interface:='' serial_port:=/dev/ttyACM0 baud_rate:=921600">
     <ros2_control name="${name}" type="system">
       <hardware>
-        <xacro:if value="${use_mock_hardware}">
-          <plugin>mock_components/GenericSystem</plugin>
-          <!-- Must stay false: with dynamics on, Humble's GenericSystem
-               rejects claiming position AND velocity of one joint
-               ("multiple starting interfaces"), which the MIT-tuple
-               controllers do. Mock velocity states are therefore 0. -->
-          <param name="calculate_dynamics">false</param>
+        <xacro:if value="${sim_gazebo}">
+          <plugin>gz_ros2_control/GazeboSimSystem</plugin>
         </xacro:if>
-        <xacro:unless value="${use_mock_hardware}">
-          <plugin>rebot_hardware/ReBotSystemHardware</plugin>
-          <param name="serial_port">${serial_port}</param>
-          <param name="baud_rate">${baud_rate}</param>
-          <!-- read() returns ERROR after this many cycles without motor
-               feedback (safe stop via on_error). -->
-          <param name="comm_error_threshold">10</param>
-          <param name="activate_timeout_ms">100</param>
-          <param name="enable_retries">5</param>
+        <xacro:unless value="${sim_gazebo}">
+          <xacro:if value="${use_mock_hardware}">
+            <plugin>mock_components/GenericSystem</plugin>
+            <!-- Must stay false: with dynamics on, Humble's GenericSystem
+                 rejects claiming position AND velocity of one joint
+                 ("multiple starting interfaces"), which the MIT-tuple
+                 controllers do. Mock velocity states are therefore 0. -->
+            <param name="calculate_dynamics">false</param>
+          </xacro:if>
+          <xacro:unless value="${use_mock_hardware}">
+            <plugin>rebot_hardware/ReBotSystemHardware</plugin>
+            <param name="can_interface">${can_interface}</param>
+            <param name="serial_port">${serial_port}</param>
+            <param name="baud_rate">${baud_rate}</param>
+            <!-- read() returns ERROR after this many cycles without motor
+                 feedback (safe stop via on_error). -->
+            <param name="comm_error_threshold">10</param>
+            <param name="activate_timeout_ms">100</param>
+            <param name="enable_retries">5</param>
+          </xacro:unless>
         </xacro:unless>
       </hardware>
 
@@ -98,32 +126,32 @@
            offset 2.448 rad: motor angle at fully closed, measured 2026-12-16
            after the rack was re-meshed (read -0.035 m with offset 0;
            0.035 * 69.93 = 2.448). Re-measure after any gripper repair. -->
-      <xacro:rebot_joint name="gripper_joint1" motor_id="7" motor_model="4310"
+      <xacro:rebot_joint name="${prefix}gripper_joint1" motor_id="7" motor_model="4310"
                          kp="8.0" kd="1.0" pos_min="0.0" pos_max="0.0715"
                          reduction="-69.93" offset="2.448" max_velocity="0.01"
                          max_position_error="0.005" max_position_error_below="0.003"
-                         mock="${use_mock_hardware}"/>
+                         mock="${use_mock_hardware}" sim_gazebo="${sim_gazebo}"/>
 
       <!-- Arm: no command step faster than 1.0 rad/s (joint1-3) or
            1.5 rad/s (joint4-6). MoveIt plans at most 0.4 / 0.6 rad/s. -->
-      <xacro:rebot_joint name="joint1" motor_id="1" motor_model="4340P" max_velocity="1.0"
+      <xacro:rebot_joint name="${prefix}joint1" motor_id="1" motor_model="4340P" max_velocity="1.0"
                          kp="120.0" kd="5.0" pos_min="-2.8" pos_max="2.8"
-                         mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint2" motor_id="2" motor_model="4340P" max_velocity="1.0"
+                         mock="${use_mock_hardware}" sim_gazebo="${sim_gazebo}"/>
+      <xacro:rebot_joint name="${prefix}joint2" motor_id="2" motor_model="4340P" max_velocity="1.0"
                          kp="120.0" kd="5.0" pos_min="-3.14" pos_max="0.0"
-                         mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint3" motor_id="3" motor_model="4340P" max_velocity="1.0"
+                         mock="${use_mock_hardware}" sim_gazebo="${sim_gazebo}"/>
+      <xacro:rebot_joint name="${prefix}joint3" motor_id="3" motor_model="4340P" max_velocity="1.0"
                          kp="120.0" kd="5.0" pos_min="-3.14" pos_max="0.0"
-                         mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint4" motor_id="4" motor_model="4310" max_velocity="1.5"
+                         mock="${use_mock_hardware}" sim_gazebo="${sim_gazebo}"/>
+      <xacro:rebot_joint name="${prefix}joint4" motor_id="4" motor_model="4310" max_velocity="1.5"
                          kp="18.0" kd="5.0" pos_min="-1.87" pos_max="1.57"
-                         mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint5" motor_id="5" motor_model="4310" max_velocity="1.5"
+                         mock="${use_mock_hardware}" sim_gazebo="${sim_gazebo}"/>
+      <xacro:rebot_joint name="${prefix}joint5" motor_id="5" motor_model="4310" max_velocity="1.5"
                          kp="18.0" kd="3.0" pos_min="-1.57" pos_max="1.57"
-                         mock="${use_mock_hardware}"/>
-      <xacro:rebot_joint name="joint6" motor_id="6" motor_model="4310" max_velocity="1.5"
+                         mock="${use_mock_hardware}" sim_gazebo="${sim_gazebo}"/>
+      <xacro:rebot_joint name="${prefix}joint6" motor_id="6" motor_model="4310" max_velocity="1.5"
                          kp="18.0" kd="3.0" pos_min="-3.14" pos_max="3.14"
-                         mock="${use_mock_hardware}"/>
+                         mock="${use_mock_hardware}" sim_gazebo="${sim_gazebo}"/>
     </ros2_control>
   </xacro:macro>
 
