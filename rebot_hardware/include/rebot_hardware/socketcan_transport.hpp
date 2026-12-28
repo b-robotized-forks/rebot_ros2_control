@@ -53,8 +53,11 @@ public:
   void close() override;
   bool is_open() const override {return fd_ >= 0;}
 
+  /// True when the socket reports space for new frames.
+  bool ready_to_send() override;
+
   /// Non-blocking send of one standard 8-byte CAN frame.
-  bool send(const damiao::CanFrame & frame) override;
+  SendResult send(const damiao::CanFrame & frame) override;
 
   /// Drain available standard 8-byte CAN frames into `out` (up to `max_frames`).
   size_t receive(damiao::CanFrame * out, size_t max_frames) override;

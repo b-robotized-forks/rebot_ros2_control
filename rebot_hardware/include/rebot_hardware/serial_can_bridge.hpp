@@ -84,8 +84,11 @@ public:
   void close() override;
   bool is_open() const override {return fd_ >= 0;}
 
-  /// Non-blocking send of one CAN frame. Returns false on write failure.
-  bool send(const damiao::CanFrame & frame) override;
+  /// True when the send buffer is empty.
+  bool ready_to_send() override;
+
+  /// Non-blocking send of one CAN frame. Completes a partly sent packet first.
+  SendResult send(const damiao::CanFrame & frame) override;
 
   /// Drain the OS receive buffer and parse complete feedback frames into
   /// `out` (up to `max_frames`). Non-blocking; returns frames produced.
@@ -96,8 +99,13 @@ public:
   size_t receive_for(damiao::CanFrame * out, size_t max_frames, int timeout_ms) override;
 
 private:
+  /// Write the unsent bytes of tx_packet_ with one system call.
+  SendResult write_packet();
+
   int fd_{-1};
   FrameParser parser_;
+  uint8_t tx_packet_[kTxFrameSize]{};
+  size_t tx_sent_{kTxFrameSize};  // bytes of tx_packet_ already sent
   std::array<uint8_t, 2048> read_chunk_{};
   std::mutex mutex_;
 };

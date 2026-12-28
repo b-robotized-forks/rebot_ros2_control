@@ -153,13 +153,11 @@ private:
   };
 
   /// Read the command interfaces of a joint, replace NaN with the safe
-  /// defaults (see class docs) and apply the limits. Updates
-  /// last_position_command_, so call it once per cycle.
+  /// defaults (see class docs) and apply the limits.
   JointCommand limited_command(size_t joint_index, double dt);
 
-  /// Convert a joint command to motor space and send it. Returns false when
-  /// the transport cannot send the frame.
-  bool send_command(const JointConfig & cfg, const JointCommand & command);
+  /// Convert a joint command to motor space and send it.
+  SendResult send_command(const JointConfig & cfg, const JointCommand & command);
 
   /// Best-effort disable of every motor (activation, error and shutdown
   /// paths). Never throws.
@@ -172,7 +170,7 @@ private:
   std::vector<JointConfig> joints_;
   std::vector<InterfaceNames> interface_names_;
 
-  // Position command sent last cycle (joint space), start of the ramp.
+  // Last sent position command (joint space), start of the ramp.
   std::vector<double> last_position_command_;
 
   // Consecutive write cycles without feedback, per motor.

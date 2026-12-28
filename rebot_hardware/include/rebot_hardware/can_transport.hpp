@@ -31,6 +31,13 @@
 namespace rebot_hardware
 {
 
+enum class SendResult
+{
+  kSent,        ///< Accepted. The rest of a partly sent packet follows with the next send().
+  kBufferFull,  ///< Not sent: the send buffer has no space.
+  kError        ///< Not sent: the connection is closed or lost.
+};
+
 class CanTransport
 {
 public:
@@ -45,8 +52,12 @@ public:
   /// Return true when the transport is open and ready for I/O.
   virtual bool is_open() const = 0;
 
-  /// Non-blocking transmit of one classic CAN frame.
-  virtual bool send(const damiao::CanFrame & frame) = 0;
+  /// Return false while older frames still wait in the send buffer. Does not
+  /// wait. Returns true on a connection error, which send() then reports.
+  virtual bool ready_to_send() = 0;
+
+  /// Non-blocking transmit of one classic CAN frame. Tries only once.
+  virtual SendResult send(const damiao::CanFrame & frame) = 0;
 
   /// Non-blocking receive of available CAN frames (up to `max_frames`).
   virtual size_t receive(damiao::CanFrame * out, size_t max_frames) = 0;

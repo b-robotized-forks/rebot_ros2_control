@@ -115,29 +115,27 @@ void SocketCanTransport::close()
   }
 }
 
-bool SocketCanTransport::send(const damiao::CanFrame & frame)
+bool SocketCanTransport::ready_to_send()
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (fd_ < 0) {return true;}
+  pollfd pfd{fd_, POLLOUT, 0};
+  return ::poll(&pfd, 1, 0) != 0;
+}
+
+SendResult SocketCanTransport::send(const damiao::CanFrame & frame)
 {
   const struct can_frame cf = to_linux_frame(frame);
 
   std::lock_guard<std::mutex> lock(mutex_);
-  if (fd_ < 0) {return false;}
+  if (fd_ < 0) {return SendResult::kError;}
 
-  int spins = 0;
-  while (true) {
-    const ssize_t n = ::write(fd_, &cf, sizeof(cf));
-    if (n == static_cast<ssize_t>(sizeof(cf))) {
-      return true;
-    }
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS)) {
-      // Bounded retry keeps write() real-time safe under transient TX queue pressure.
-      if (++spins > 100) {return false;}
-      continue;
-    }
-    if (n < 0 && errno == EINTR) {
-      continue;
-    }
-    return false;
+  if (::write(fd_, &cf, sizeof(cf)) == static_cast<ssize_t>(sizeof(cf))) {
+    return SendResult::kSent;
   }
+  const bool full =
+    errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS || errno == EINTR;
+  return full ? SendResult::kBufferFull : SendResult::kError;
 }
 
 size_t SocketCanTransport::receive(damiao::CanFrame * out, size_t max_frames)

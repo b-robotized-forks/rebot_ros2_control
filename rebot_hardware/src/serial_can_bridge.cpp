@@ -16,6 +16,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -132,6 +133,7 @@ bool SerialCanBridge::open(const std::string & device, int baud_rate, std::strin
   std::lock_guard<std::mutex> lock(mutex_);
   fd_ = fd;
   parser_.reset();
+  tx_sent_ = kTxFrameSize;
   return true;
 }
 
@@ -144,29 +146,42 @@ void SerialCanBridge::close()
   }
 }
 
-bool SerialCanBridge::send(const damiao::CanFrame & frame)
+bool SerialCanBridge::ready_to_send()
 {
-  uint8_t wire[kTxFrameSize];
-  encode_tx_frame(frame, wire);
-
   std::lock_guard<std::mutex> lock(mutex_);
-  if (fd_ < 0) {return false;}
-  size_t written = 0;
-  int spins = 0;
-  while (written < kTxFrameSize) {
-    const ssize_t n = ::write(fd_, wire + written, kTxFrameSize - written);
-    if (n > 0) {
-      written += static_cast<size_t>(n);
-    } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      // Output buffer full: bounded retry keeps write() real-time safe.
-      if (++spins > 100) {return false;}
-    } else if (n < 0 && errno == EINTR) {
-      continue;
-    } else {
-      return false;
-    }
+  int waiting_bytes = 0;
+  if (fd_ < 0 || ::ioctl(fd_, TIOCOUTQ, &waiting_bytes) != 0) {return true;}
+  return waiting_bytes == 0;
+}
+
+SendResult SerialCanBridge::send(const damiao::CanFrame & frame)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (fd_ < 0) {return SendResult::kError;}
+
+  // Complete a partly sent packet first, otherwise the bridge gets a broken one.
+  const SendResult previous = write_packet();
+  if (previous != SendResult::kSent) {return previous;}
+
+  encode_tx_frame(frame, tx_packet_);
+  tx_sent_ = 0;
+  const SendResult result = write_packet();
+  if (result == SendResult::kBufferFull) {
+    if (tx_sent_ > 0) {return SendResult::kSent;}
+    tx_sent_ = kTxFrameSize;  // Nothing sent: drop this frame.
   }
-  return true;
+  return result;
+}
+
+SendResult SerialCanBridge::write_packet()
+{
+  if (tx_sent_ == kTxFrameSize) {return SendResult::kSent;}
+  const ssize_t n = ::write(fd_, tx_packet_ + tx_sent_, kTxFrameSize - tx_sent_);
+  if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+    return SendResult::kError;
+  }
+  if (n > 0) {tx_sent_ += static_cast<size_t>(n);}
+  return tx_sent_ == kTxFrameSize ? SendResult::kSent : SendResult::kBufferFull;
 }
 
 size_t SerialCanBridge::receive(damiao::CanFrame * out, size_t max_frames)

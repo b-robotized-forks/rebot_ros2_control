@@ -298,7 +298,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
     for (int attempt = 0; attempt < enable_retries_ && !got_state; ++attempt) {
       const auto probe =
         damiao::make_mit_frame(cfg.motor_id, cfg.limits, 0.0, 0.0, 0.0, 0.0, 0.0);
-      if (!bridge_->send(probe)) {
+      if (bridge_->send(probe) != SendResult::kSent) {
         RCLCPP_ERROR(
           logger_, "Joint '%s': failed to write to serial bridge.", info_.joints[i].name.c_str());
         return hardware_interface::CallbackReturn::ERROR;
@@ -331,8 +331,9 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
 
     // Set MIT control mode BEFORE enabling. The motor will ignore MIT frames
     // unless RID_CTRL_MODE (register 10) is explicitly set to MODE_MIT (1).
-    if (!bridge_->send(
-        damiao::make_parameter_write_frame(cfg.motor_id, damiao::kRidCtrlMode, damiao::kModeMit)))
+    if (bridge_->send(
+        damiao::make_parameter_write_frame(cfg.motor_id, damiao::kRidCtrlMode, damiao::kModeMit)) !=
+      SendResult::kSent)
     {
       RCLCPP_ERROR(
         logger_, "Joint '%s': failed to write MIT control mode.", info_.joints[i].name.c_str());
@@ -344,8 +345,9 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
     // Configure CAN communication timeout (RID_TIMEOUT = 9, 500 ms). If the
     // motor receives no valid CAN frame for this period (e.g. USB cable
     // unplugged, serial bridge crash), it auto-disables as a safety fallback.
-    if (!bridge_->send(
-        damiao::make_parameter_write_frame(cfg.motor_id, damiao::kRidTimeout, damiao::kDefaultCanTimeout)))
+    if (bridge_->send(
+        damiao::make_parameter_write_frame(
+          cfg.motor_id, damiao::kRidTimeout, damiao::kDefaultCanTimeout)) != SendResult::kSent)
     {
       RCLCPP_ERROR(
         logger_, "Joint '%s': failed to set CAN timeout.", info_.joints[i].name.c_str());
@@ -354,7 +356,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
     }
     bridge_->receive_for(rx, kMaxRxFramesPerCycle, activate_timeout_ms_);
 
-    if (!bridge_->send(damiao::make_enable_frame(cfg.motor_id))) {
+    if (bridge_->send(damiao::make_enable_frame(cfg.motor_id)) != SendResult::kSent) {
       disable_all_motors();
       return hardware_interface::CallbackReturn::ERROR;
     }
@@ -523,11 +525,10 @@ ReBotSystemHardware::JointCommand ReBotSystemHardware::limited_command(
   // The limits apply to every controller: position range, ramp, lag.
   command.position = limit_position_command(
     value_or(get_command(names.position), previous), previous, measured_position, dt, limits);
-  last_position_command_[joint_index] = command.position;
   return command;
 }
 
-bool ReBotSystemHardware::send_command(const JointConfig & cfg, const JointCommand & command)
+SendResult ReBotSystemHardware::send_command(const JointConfig & cfg, const JointCommand & command)
 {
   // Virtual work: tau_joint = tau_motor * reduction.
   return bridge_->send(
@@ -539,14 +540,26 @@ bool ReBotSystemHardware::send_command(const JointConfig & cfg, const JointComma
 hardware_interface::return_type ReBotSystemHardware::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & period)
 {
+  // All motors get a command of the same cycle, or none of them.
+  bool sending = bridge_->ready_to_send();
   for (size_t i = 0; i < joints_.size(); ++i) {
-    if (!send_command(joints_[i], limited_command(i, period.seconds()))) {
-      if (error_log_counter_++ % 100 == 0) {
-        RCLCPP_ERROR(
-          logger_, "Joint '%s': sending the command failed.", info_.joints[i].name.c_str());
+    if (sending) {
+      const JointCommand command = limited_command(i, period.seconds());
+      const SendResult result = send_command(joints_[i], command);
+      if (result == SendResult::kError) {
+        if (error_log_counter_++ % 100 == 0) {
+          RCLCPP_ERROR(
+            logger_, "Joint '%s': sending the command failed.", info_.joints[i].name.c_str());
+        }
+        return hardware_interface::return_type::ERROR;
       }
-      return hardware_interface::return_type::ERROR;
+      if (result == SendResult::kSent) {
+        last_position_command_[i] = command.position;
+      } else {
+        sending = false;  // Buffer full: skip the remaining motors in this cycle.
+      }
     }
+    // A skipped command also counts: read() reports an error after too many.
     ++missed_replies_[i];
     set_state(interface_names_[i].missed_replies, static_cast<double>(missed_replies_[i]));
   }

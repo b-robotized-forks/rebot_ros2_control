@@ -12,10 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
+#include <unistd.h>
 
+#include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "rebot_hardware/damiao_motor_driver.hpp"
@@ -297,6 +302,73 @@ TEST(CanTransport, SerialBridgeImplementsInterface)
   std::unique_ptr<rebot_hardware::CanTransport> transport =
     std::make_unique<rebot_hardware::SerialCanBridge>();
   EXPECT_FALSE(transport->is_open());
+}
+
+TEST(CanTransport, ClosedConnectionReportsError)
+{
+  const auto frame = damiao::make_enable_frame(1);
+  rebot_hardware::SerialCanBridge serial;
+  rebot_hardware::SocketCanTransport socketcan;
+  for (rebot_hardware::CanTransport * transport :
+    std::initializer_list<rebot_hardware::CanTransport *>{&serial, &socketcan})
+  {
+    EXPECT_TRUE(transport->ready_to_send());
+    EXPECT_EQ(transport->send(frame), rebot_hardware::SendResult::kError);
+  }
+}
+
+// Fill the send buffer of a pseudo terminal several times. The receiver must
+// get every accepted frame, complete and in order.
+TEST(SerialCanBridge, FullBufferNeverBreaksAPacket)
+{
+  using rebot_hardware::SendResult;
+  constexpr size_t kSize = rebot_hardware::SerialCanBridge::kTxFrameSize;
+  const int receiver = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+  ASSERT_GE(receiver, 0);
+  ASSERT_EQ(grantpt(receiver), 0);
+  ASSERT_EQ(unlockpt(receiver), 0);
+
+  rebot_hardware::SerialCanBridge bridge;
+  std::string error;
+  ASSERT_TRUE(bridge.open(ptsname(receiver), 921600, error)) << error;
+
+  std::vector<uint8_t> received;
+  const auto drain = [&](size_t max_bytes) {
+      std::vector<uint8_t> chunk(max_bytes);
+      const ssize_t n = ::read(receiver, chunk.data(), chunk.size());
+      if (n > 0) {received.insert(received.end(), chunk.begin(), chunk.begin() + n);}
+      return n > 0;
+    };
+
+  std::vector<uint32_t> accepted;
+  uint32_t id = 0;
+  for (int round = 0; round < 50; ++round) {
+    SendResult result = SendResult::kSent;
+    for (int i = 0; i < 100000 && result == SendResult::kSent; ++i) {
+      damiao::CanFrame frame;
+      frame.id = ++id & 0x7FF;
+      result = bridge.send(frame);
+      if (result == SendResult::kSent) {accepted.push_back(frame.id);}
+    }
+    ASSERT_EQ(result, SendResult::kBufferFull);
+    drain(1000 + 7 * round);  // Free an amount that is no multiple of the packet size.
+  }
+  // One more frame completes the last partly sent packet.
+  while (drain(4096)) {}
+  damiao::CanFrame last;
+  last.id = 1;
+  ASSERT_EQ(bridge.send(last), SendResult::kSent);
+  accepted.push_back(last.id);
+  while (drain(4096)) {}
+
+  ASSERT_EQ(received.size(), accepted.size() * kSize);
+  for (size_t i = 0; i < accepted.size(); ++i) {
+    const uint8_t * packet = &received[i * kSize];
+    ASSERT_EQ(packet[0], 0x55) << "packet " << i;
+    ASSERT_EQ(packet[1], 0xAA) << "packet " << i;
+    ASSERT_EQ(static_cast<uint32_t>(packet[13] | packet[14] << 8), accepted[i]) << "packet " << i;
+  }
+  ::close(receiver);
 }
 
 TEST(SocketCanTransport, FrameConversionRoundTripAndFiltering)
