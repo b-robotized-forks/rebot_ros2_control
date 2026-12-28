@@ -92,7 +92,6 @@ public:
   /// replies) of every joint. The URDF does not declare them.
   std::vector<hardware_interface::InterfaceDescription>
   export_unlisted_state_interface_descriptions() override;
-  std::vector<hardware_interface::CommandInterface> export_command_interfaces() override;
 
   hardware_interface::return_type prepare_command_mode_switch(
     const std::vector<std::string> & start_interfaces,
@@ -130,29 +129,23 @@ private:
     double max_effort{0.0};
   };
 
-  /// State interfaces of one joint, created by the framework.
-  struct StateHandles
+  /// Full interface names ("<joint>/<interface>") of one joint. Built once in
+  /// on_init(): read() and write() must not allocate strings.
+  struct InterfaceNames
   {
-    hardware_interface::StateInterface::SharedPtr position;
-    hardware_interface::StateInterface::SharedPtr velocity;
-    hardware_interface::StateInterface::SharedPtr effort;
-    hardware_interface::StateInterface::SharedPtr mos_temperature;
-    hardware_interface::StateInterface::SharedPtr rotor_temperature;
-    hardware_interface::StateInterface::SharedPtr fault_code;
-    hardware_interface::StateInterface::SharedPtr missed_replies;
+    // State and command interfaces
+    std::string position;
+    std::string velocity;
+    std::string effort;
+    // Command interfaces
+    std::string kp;
+    std::string kd;
+    // State interfaces
+    std::string mos_temperature;
+    std::string rotor_temperature;
+    std::string fault_code;
+    std::string missed_replies;
   };
-
-  /// Get the state handles of all joints. Not real-time safe.
-  void fetch_state_handles();
-
-  /// Write a state without waiting for its lock. If the lock is taken, the
-  /// old value stays for one cycle.
-  void write_state(
-    const hardware_interface::StateInterface::SharedPtr & handle, double value);
-
-  /// Reset a single "<joint>/<interface>" command slot to NaN.
-  /// Returns true when the interface name belongs to this hardware plugin.
-  bool reset_command_interface(const std::string & full_name);
 
   /// Best-effort disable of every motor (activation, error and shutdown
   /// paths). Never throws.
@@ -163,17 +156,8 @@ private:
   int apply_feedback(const damiao::CanFrame & frame);
 
   std::vector<JointConfig> joints_;
+  std::vector<InterfaceNames> interface_names_;
 
-  // Joint-space commands (SI units). NaN = "not set".
-  std::vector<double> hw_commands_position_;
-  std::vector<double> hw_commands_velocity_;
-  std::vector<double> hw_commands_kp_;
-  std::vector<double> hw_commands_kd_;
-  std::vector<double> hw_commands_effort_;
-  std::vector<StateHandles> state_handles_;
-  // Latest measured position (joint space). write() needs it in every cycle
-  // for the safety limits, also when a state interface is locked.
-  std::vector<double> measured_position_;
   // Position command sent last cycle (joint space), start of the ramp.
   std::vector<double> last_position_command_;
 
