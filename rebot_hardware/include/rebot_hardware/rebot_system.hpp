@@ -111,6 +111,9 @@ public:
     const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
 private:
+  /// Why read() or write() returned an error.
+  enum class ErrorReason {kNone, kMotorFault, kFeedbackLost, kSendFailed};
+
   /// Static per-joint configuration parsed from the URDF.
   struct JointConfig
   {
@@ -171,12 +174,18 @@ private:
   void send_disable_commands();
 
   /// Wait until every motor confirms that it is disabled, and repeat the
-  /// command for the missing ones. Prints the motors that do not confirm.
-  /// Does not change the states.
-  void confirm_disabled();
+  /// command for the missing ones. Returns which motors confirmed. Does not
+  /// change the states and does not print.
+  std::vector<bool> confirm_disabled();
 
-  /// Let the worker confirm the disabled motors and close the connection.
-  /// Does not wait: on_error() runs in the control loop.
+  /// Print an error for every motor that did not confirm.
+  void log_unconfirmed(const std::vector<bool> & confirmed);
+
+  /// Print why read() or write() returned an error. Not for the control loop.
+  void log_error_reason();
+
+  /// Let the worker confirm the disabled motors, close the connection and
+  /// print the errors. Does not wait: on_error() runs in the control loop.
   void request_disconnect();
 
   /// Wait until the worker has closed the connection. Returns false on timeout.
@@ -216,10 +225,15 @@ private:
 
   std::unique_ptr<CanTransport> bridge_;
 
+  // Set by read() and write(), printed by the worker. The worker reads them only
+  // after request_disconnect(), when the control loop no longer changes them.
+  ErrorReason error_reason_{ErrorReason::kNone};
+  size_t send_failed_joint_{0};
+
   std::thread worker_;
   std::mutex worker_mutex_;
   std::condition_variable worker_cv_;
-  std::atomic<bool> disconnect_requested_{false};  // true until the connection is closed
+  std::atomic<bool> disconnect_requested_{false};  // true until the worker has finished
   bool worker_stop_{false};  // guarded by worker_mutex_
 
   rclcpp::Logger logger_{rclcpp::get_logger("ReBotSystemHardware")};

@@ -268,6 +268,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_configure(
 {
   // After an error, the worker can still use the old connection.
   if (!wait_for_worker()) {return hardware_interface::CallbackReturn::ERROR;}
+  error_reason_ = ErrorReason::kNone;
 
   // Not known before the first feedback.
   for (const InterfaceNames & names : interface_names_) {
@@ -422,8 +423,8 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_shutdown(
 hardware_interface::CallbackReturn ReBotSystemHardware::on_error(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
-  RCLCPP_ERROR(logger_, "Hardware error: disabling all motors and closing the bridge.");
-  // This can run in the control loop: the worker does everything that can wait.
+  // This can run in the control loop: the worker does everything that can wait,
+  // also printing the errors.
   send_disable_commands();
   request_disconnect();
   return hardware_interface::CallbackReturn::SUCCESS;
@@ -528,20 +529,16 @@ hardware_interface::return_type ReBotSystemHardware::read(
     if (apply_feedback(rx[f]) == -2) {fault = true;}
   }
   if (fault) {
-    log_faults();
+    error_reason_ = ErrorReason::kMotorFault;
     return hardware_interface::return_type::ERROR;
   }
-  bool feedback_lost = false;
-  for (size_t i = 0; i < joints_.size(); ++i) {
-    if (missed_replies_[i] > comm_error_threshold_) {
-      RCLCPP_ERROR(
-        logger_, "Joint '%s' (motor 0x%02X): %u cycles without feedback.",
-        info_.joints[i].name.c_str(), joints_[i].motor_id, missed_replies_[i]);
-      feedback_lost = true;
+  for (const unsigned int missed : missed_replies_) {
+    if (missed > comm_error_threshold_) {
+      error_reason_ = ErrorReason::kFeedbackLost;
+      return hardware_interface::return_type::ERROR;
     }
   }
-  return feedback_lost ? hardware_interface::return_type::ERROR :
-         hardware_interface::return_type::OK;
+  return hardware_interface::return_type::OK;
 }
 
 ReBotSystemHardware::JointCommand ReBotSystemHardware::limited_command(
@@ -595,8 +592,8 @@ hardware_interface::return_type ReBotSystemHardware::write(
       const JointCommand command = limited_command(i, period.seconds());
       const SendResult result = send_command(joints_[i], command);
       if (result == SendResult::kError) {
-        RCLCPP_ERROR(
-          logger_, "Joint '%s': sending the command failed.", info_.joints[i].name.c_str());
+        error_reason_ = ErrorReason::kSendFailed;
+        send_failed_joint_ = i;
         return hardware_interface::return_type::ERROR;
       }
       if (result == SendResult::kSent) {
@@ -616,7 +613,7 @@ void ReBotSystemHardware::disable_all_motors()
 {
   if (!bridge_ || !bridge_->is_open()) {return;}
   send_disable_commands();
-  confirm_disabled();
+  log_unconfirmed(confirm_disabled());
 }
 
 void ReBotSystemHardware::send_disable_commands()
@@ -626,7 +623,7 @@ void ReBotSystemHardware::send_disable_commands()
   }
 }
 
-void ReBotSystemHardware::confirm_disabled()
+std::vector<bool> ReBotSystemHardware::confirm_disabled()
 {
   using Clock = std::chrono::steady_clock;
   const auto deadline = Clock::now() + kDisableTimeout;
@@ -655,13 +652,42 @@ void ReBotSystemHardware::confirm_disabled()
       if (joint >= 0 && (rx[f].data[0] >> 4) != kMotorEnabled) {confirmed[joint] = true;}
     }
   }
+  return confirmed;
+}
 
+void ReBotSystemHardware::log_unconfirmed(const std::vector<bool> & confirmed)
+{
   for (size_t i = 0; i < joints_.size(); ++i) {
     if (!confirmed[i]) {
       RCLCPP_ERROR(
         logger_, "Joint '%s' (motor 0x%02X) did not confirm the disable command.",
         info_.joints[i].name.c_str(), joints_[i].motor_id);
     }
+  }
+}
+
+void ReBotSystemHardware::log_error_reason()
+{
+  switch (error_reason_) {
+    case ErrorReason::kMotorFault:
+      log_faults();
+      break;
+    case ErrorReason::kFeedbackLost:
+      for (size_t i = 0; i < joints_.size(); ++i) {
+        if (missed_replies_[i] > comm_error_threshold_) {
+          RCLCPP_ERROR(
+            logger_, "Joint '%s' (motor 0x%02X): %u cycles without feedback.",
+            info_.joints[i].name.c_str(), joints_[i].motor_id, missed_replies_[i]);
+        }
+      }
+      break;
+    case ErrorReason::kSendFailed:
+      RCLCPP_ERROR(
+        logger_, "Joint '%s': sending the command failed.",
+        info_.joints[send_failed_joint_].name.c_str());
+      break;
+    case ErrorReason::kNone:
+      break;
   }
 }
 
@@ -691,8 +717,12 @@ void ReBotSystemHardware::run_worker()
       lock, kWorkerPollPeriod, [this] {return disconnect_requested_ || worker_stop_;});
     if (disconnect_requested_) {
       lock.unlock();
-      confirm_disabled();
+      const std::vector<bool> confirmed = confirm_disabled();
       bridge_->close();
+      // Print last: a slow terminal must not delay the disable commands.
+      log_error_reason();
+      RCLCPP_ERROR(logger_, "Hardware error: connection closed.");
+      log_unconfirmed(confirmed);
       lock.lock();
       disconnect_requested_ = false;
       worker_cv_.notify_all();
