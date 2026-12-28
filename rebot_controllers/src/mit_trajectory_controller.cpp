@@ -107,10 +107,7 @@ controller_interface::CallbackReturn MitTrajectoryController::on_configure(
       return controller_interface::CallbackReturn::ERROR;
     }
     std::string urdf = params_.robot_description;
-#ifdef REBOT_HAS_GET_ROBOT_DESCRIPTION
     if (urdf.empty()) {urdf = get_robot_description();}
-#endif
-    if (urdf.empty()) {urdf = fetch_robot_description(params_.robot_description_timeout);}
     std::array<double, 3> payload_com{0.0, 0.0, 0.0};
     if (params_.payload_com.size() == 3) {
       payload_com = {params_.payload_com[0], params_.payload_com[1], params_.payload_com[2]};

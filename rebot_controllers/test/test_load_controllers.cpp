@@ -20,15 +20,12 @@
 #include <memory>
 
 #include "controller_manager/controller_manager.hpp"
-#include "hardware_interface/resource_manager.hpp"
 #include "rclcpp/executors/single_threaded_executor.hpp"
 
 namespace
 {
 
-// Minimal robot on mock hardware. The binary-installed
-// ros2_control_test_assets URDFs reference test hardware plugins that are
-// not registered in the Humble release, so mock_components is used instead.
+// Minimal robot on mock hardware.
 constexpr char kMinimalUrdf[] = R"(<?xml version="1.0"?>
 <robot name="minimal">
   <link name="base_link"/>
@@ -58,8 +55,7 @@ protected:
   {
     executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
     cm_ = std::make_shared<controller_manager::ControllerManager>(
-      std::make_unique<hardware_interface::ResourceManager>(kMinimalUrdf),
-      executor_, "test_controller_manager");
+      executor_, kMinimalUrdf, true, "test_controller_manager");
   }
 
   std::shared_ptr<rclcpp::Executor> executor_;

@@ -14,7 +14,6 @@
 
 #include "rebot_controllers/kdl_gravity.hpp"
 
-#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,8 +21,6 @@
 #include "kdl/rigidbodyinertia.hpp"
 #include "kdl/tree.hpp"
 #include "kdl_parser/kdl_parser.hpp"
-#include "rclcpp/rclcpp.hpp"
-#include "std_msgs/msg/string.hpp"
 
 namespace rebot_controllers
 {
@@ -97,27 +94,6 @@ void KdlGravity::compute(const std::vector<double> & positions, std::vector<doub
   for (size_t i = 0; i < map_.size(); ++i) {
     torques_out[i] = map_[i] >= 0 ? g_(map_[i]) : 0.0;
   }
-}
-
-std::string fetch_robot_description(double timeout_sec)
-{
-  // Temporary node + own executor: safe inside a controller's on_configure()
-  // (the controller_manager executor is busy running that very callback).
-  auto node = std::make_shared<rclcpp::Node>(
-    "rebot_controllers_robot_description_client",
-    rclcpp::NodeOptions().start_parameter_services(false).start_parameter_event_publisher(false));
-  std::string urdf;
-  auto sub = node->create_subscription<std_msgs::msg::String>(
-    "/robot_description", rclcpp::QoS(1).transient_local(),
-    [&urdf](const std_msgs::msg::String & msg) {urdf = msg.data;});
-  rclcpp::executors::SingleThreadedExecutor executor;
-  executor.add_node(node);
-  const auto deadline =
-    std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_sec);
-  while (urdf.empty() && std::chrono::steady_clock::now() < deadline) {
-    executor.spin_some(std::chrono::milliseconds(50));
-  }
-  return urdf;
 }
 
 }  // namespace rebot_controllers

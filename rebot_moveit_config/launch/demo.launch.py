@@ -109,7 +109,7 @@ def generate_launch_description():
     move_group_params = moveit_config.to_dict()
     move_group_params["robot_description"] = robot_description["robot_description"]
 
-    # ---- ros2_control_node (subscribes to /robot_description; Humble & Jazzy compatible) ----
+    # ---- ros2_control_node (subscribes to /robot_description) ----
     controllers_path = PathJoinSubstitution([
         FindPackageShare("rebot_bringup"), "config", "ros2_control_controllers.yaml"
     ])

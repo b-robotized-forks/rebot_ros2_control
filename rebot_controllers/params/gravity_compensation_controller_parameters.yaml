@@ -43,7 +43,3 @@ gravity_compensation_controller:
     type: string
     default_value: ""
     description: "URDF override; when empty uses ControllerInterfaceBase::get_robot_description()."
-  robot_description_timeout:
-    type: double
-    default_value: 5.0
-    description: "Seconds to wait for /robot_description."

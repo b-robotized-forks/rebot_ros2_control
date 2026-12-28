@@ -70,12 +70,7 @@ controller_interface::CallbackReturn GravityCompensationController::on_configure
   }
 
   std::string urdf = params_.robot_description;
-#ifdef REBOT_HAS_GET_ROBOT_DESCRIPTION
   if (urdf.empty()) {urdf = get_robot_description();}
-#endif
-  if (urdf.empty()) {
-    urdf = fetch_robot_description(params_.robot_description_timeout);
-  }
   if (urdf.empty()) {
     RCLCPP_ERROR(
       get_node()->get_logger(),

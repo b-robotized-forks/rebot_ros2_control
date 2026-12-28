@@ -69,7 +69,7 @@
         <xacro:unless value="${sim_gazebo}">
           <xacro:if value="${use_mock_hardware}">
             <plugin>mock_components/GenericSystem</plugin>
-            <!-- Must stay false: with dynamics on, Humble's GenericSystem
+            <!-- Must stay false: with dynamics on, GenericSystem
                  rejects claiming position AND velocity of one joint
                  ("multiple starting interfaces"), which the MIT-tuple
                  controllers do. Mock velocity states are therefore 0. -->
@@ -95,12 +95,7 @@
       <!-- Parallel gripper: gripper_joint1 (left finger, 0..0.0715 m) is
            driven by motor 0x07 through a rack-and-pinion; gripper_joint2
            mimics it in the URDF. Official SDK: motor angle -5.0 rad = open,
-           0.0 rad = closed -> reduction = -5.0 / 0.0715 = -69.93 rad/m.
-           NOTE: listed before joint1 on purpose. Humble's
-           mock_components/GenericSystem matches interface names by substring
-           in prepare_command_mode_switch(), so "gripper_joint1/position"
-           would otherwise be mis-attributed to "joint1" and the gripper
-           controller would fail to activate in mock mode. -->
+           0.0 rad = closed -> reduction = -5.0 / 0.0715 = -69.93 rad/m. -->
       <!-- Safety (2026-12-15: a 0 -> 0.07 m step drove the fingers at full
            torque into the open end and broke the side parts):
            pos_max 0.0715 = full mechanical stroke (user decision 2026-12-16:

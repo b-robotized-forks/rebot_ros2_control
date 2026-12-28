@@ -66,12 +66,6 @@ private:
   std::vector<int> map_;
 };
 
-/// Fetch the URDF from the /robot_description topic (transient_local, as
-/// published by robot_state_publisher) using a temporary node with its own
-/// executor, so it is safe to call from a controller's on_configure().
-/// Returns an empty string on timeout.
-std::string fetch_robot_description(double timeout_sec);
-
 }  // namespace rebot_controllers
 
 #endif  // REBOT_CONTROLLERS__KDL_GRAVITY_HPP_

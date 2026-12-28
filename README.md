@@ -1,6 +1,6 @@
 # reBot ROS 2 Control
 
-[![ROS 2](https://img.shields.io/badge/ROS%202-Humble%20%7C%20Jazzy-blue?logo=ros)](https://docs.ros.org/en/humble/)
+[![ROS 2](https://img.shields.io/badge/ROS%202-Jazzy%20%7C%20Lyrical-blue?logo=ros)](https://docs.ros.org/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 [![ros2_control](https://img.shields.io/badge/framework-ros2__control-orange)](https://control.ros.org/)
 
@@ -19,10 +19,10 @@ rebot_moveit_config/  MoveIt 2 configuration and demo launch file
 
 ## Installation and build
 
-Supported platforms: **Ubuntu 22.04 + ROS 2 Humble** and **Ubuntu 24.04 + ROS 2 Jazzy**:
+Supported platforms: **Ubuntu 24.04 + ROS 2 Jazzy** and **Ubuntu 26.04 + ROS 2 Lyrical**:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash   # or: /opt/ros/lyrical/setup.bash
 mkdir -p ~/rebot_ws/src && cd ~/rebot_ws/src
 git clone https://github.com/Eaglewzw/rebot_ros2_control.git
 
