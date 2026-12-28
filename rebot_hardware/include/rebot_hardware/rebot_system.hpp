@@ -88,7 +88,6 @@ public:
   hardware_interface::CallbackReturn on_error(
     const rclcpp_lifecycle::State & previous_state) override;
 
-  std::vector<hardware_interface::StateInterface> export_state_interfaces() override;
   std::vector<hardware_interface::CommandInterface> export_command_interfaces() override;
 
   hardware_interface::return_type prepare_command_mode_switch(
@@ -127,6 +126,27 @@ private:
     double max_effort{0.0};
   };
 
+  /// State interfaces of one joint. The framework creates them from the URDF.
+  /// Diagnostic handles are null when the URDF does not declare them.
+  struct StateHandles
+  {
+    hardware_interface::StateInterface::SharedPtr position;
+    hardware_interface::StateInterface::SharedPtr velocity;
+    hardware_interface::StateInterface::SharedPtr effort;
+    hardware_interface::StateInterface::SharedPtr mos_temperature;
+    hardware_interface::StateInterface::SharedPtr rotor_temperature;
+    hardware_interface::StateInterface::SharedPtr fault_code;
+    hardware_interface::StateInterface::SharedPtr missed_replies;
+  };
+
+  /// Get the state handles of all joints. Not real-time safe.
+  void fetch_state_handles();
+
+  /// Write a state without waiting for its lock. If the lock is taken, the
+  /// old value stays for one cycle. Null handles are skipped.
+  void write_state(
+    const hardware_interface::StateInterface::SharedPtr & handle, double value);
+
   /// Reset a single "<joint>/<interface>" command slot to NaN.
   /// Returns true when the interface name belongs to this hardware plugin.
   bool reset_command_interface(const std::string & full_name);
@@ -141,19 +161,16 @@ private:
 
   std::vector<JointConfig> joints_;
 
-  // Joint-space commands and states (SI units). NaN command = "not set".
+  // Joint-space commands (SI units). NaN = "not set".
   std::vector<double> hw_commands_position_;
   std::vector<double> hw_commands_velocity_;
   std::vector<double> hw_commands_kp_;
   std::vector<double> hw_commands_kd_;
   std::vector<double> hw_commands_effort_;
-  std::vector<double> hw_states_position_;
-  std::vector<double> hw_states_velocity_;
-  std::vector<double> hw_states_effort_;
-  std::vector<double> hw_states_mos_temperature_;
-  std::vector<double> hw_states_rotor_temperature_;
-  std::vector<double> hw_states_fault_code_;
-  std::vector<double> hw_states_missed_replies_;
+  std::vector<StateHandles> state_handles_;
+  // Latest measured position (joint space). write() needs it in every cycle
+  // for the safety limits, also when a state interface is locked.
+  std::vector<double> measured_position_;
   // Position command sent last cycle (joint space), start of the ramp.
   std::vector<double> last_position_command_;
 

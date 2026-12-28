@@ -90,14 +90,8 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
   hw_commands_kp_.assign(n, std::numeric_limits<double>::quiet_NaN());
   hw_commands_kd_.assign(n, std::numeric_limits<double>::quiet_NaN());
   hw_commands_effort_.assign(n, std::numeric_limits<double>::quiet_NaN());
-  hw_states_position_.assign(n, 0.0);
+  measured_position_.assign(n, 0.0);
   last_position_command_.assign(n, 0.0);
-  hw_states_velocity_.assign(n, 0.0);
-  hw_states_effort_.assign(n, 0.0);
-  hw_states_mos_temperature_.assign(n, std::numeric_limits<double>::quiet_NaN());
-  hw_states_rotor_temperature_.assign(n, std::numeric_limits<double>::quiet_NaN());
-  hw_states_fault_code_.assign(n, 0.0);
-  hw_states_missed_replies_.assign(n, 0.0);
   missed_replies_.assign(n, 0);
 
   for (size_t i = 0; i < n; ++i) {
@@ -252,6 +246,13 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_init(
 hardware_interface::CallbackReturn ReBotSystemHardware::on_configure(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  fetch_state_handles();
+  // No temperature is known before the first feedback.
+  for (const StateHandles & handles : state_handles_) {
+    write_state(handles.mos_temperature, std::numeric_limits<double>::quiet_NaN());
+    write_state(handles.rotor_temperature, std::numeric_limits<double>::quiet_NaN());
+  }
+
   const bool use_socketcan =
     transport_type_ == "socketcan" || (transport_type_ == "auto" && !can_interface_.empty());
   const std::string & endpoint = use_socketcan ? can_interface_ : serial_port_;
@@ -317,10 +318,10 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
       return hardware_interface::CallbackReturn::ERROR;
     }
 
-    hw_commands_position_[i] = hw_states_position_[i];
+    hw_commands_position_[i] = measured_position_[i];
     // Start the ramp at the measured position, never at a stale or clamped
     // value: a joint outside its range is then ramped back, not stepped.
-    last_position_command_[i] = hw_states_position_[i];
+    last_position_command_[i] = measured_position_[i];
     hw_commands_velocity_[i] = std::numeric_limits<double>::quiet_NaN();
     hw_commands_kp_[i] = std::numeric_limits<double>::quiet_NaN();
     hw_commands_kd_[i] = std::numeric_limits<double>::quiet_NaN();
@@ -359,7 +360,7 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
 
     RCLCPP_INFO(
       logger_, "Joint '%s' (motor 0x%02X) enabled at %.3f.", info_.joints[i].name.c_str(),
-      cfg.motor_id, hw_states_position_[i]);
+      cfg.motor_id, measured_position_[i]);
   }
 
   std::fill(missed_replies_.begin(), missed_replies_.end(), 0u);
@@ -392,26 +393,32 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_error(
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
-std::vector<hardware_interface::StateInterface> ReBotSystemHardware::export_state_interfaces()
+void ReBotSystemHardware::fetch_state_handles()
 {
-  std::vector<hardware_interface::StateInterface> state_interfaces;
-  for (size_t i = 0; i < info_.joints.size(); ++i) {
-    state_interfaces.emplace_back(
-      info_.joints[i].name, hardware_interface::HW_IF_POSITION, &hw_states_position_[i]);
-    state_interfaces.emplace_back(
-      info_.joints[i].name, hardware_interface::HW_IF_VELOCITY, &hw_states_velocity_[i]);
-    state_interfaces.emplace_back(
-      info_.joints[i].name, hardware_interface::HW_IF_EFFORT, &hw_states_effort_[i]);
-    state_interfaces.emplace_back(
-      info_.joints[i].name, HW_IF_MOS_TEMPERATURE, &hw_states_mos_temperature_[i]);
-    state_interfaces.emplace_back(
-      info_.joints[i].name, HW_IF_ROTOR_TEMPERATURE, &hw_states_rotor_temperature_[i]);
-    state_interfaces.emplace_back(
-      info_.joints[i].name, HW_IF_FAULT_CODE, &hw_states_fault_code_[i]);
-    state_interfaces.emplace_back(
-      info_.joints[i].name, HW_IF_MISSED_REPLIES, &hw_states_missed_replies_[i]);
+  state_handles_.clear();
+  for (const auto & joint : info_.joints) {
+    const auto required = [&](const char * name) {
+        return get_state_interface_handle(joint.name + "/" + name);
+      };
+    const auto optional = [&](const char * name) {
+        return has_state(joint.name + "/" + name) ? required(name) : nullptr;
+      };
+    StateHandles handles;
+    handles.position = required(hardware_interface::HW_IF_POSITION);
+    handles.velocity = required(hardware_interface::HW_IF_VELOCITY);
+    handles.effort = required(hardware_interface::HW_IF_EFFORT);
+    handles.mos_temperature = optional(HW_IF_MOS_TEMPERATURE);
+    handles.rotor_temperature = optional(HW_IF_ROTOR_TEMPERATURE);
+    handles.fault_code = optional(HW_IF_FAULT_CODE);
+    handles.missed_replies = optional(HW_IF_MISSED_REPLIES);
+    state_handles_.push_back(handles);
   }
-  return state_interfaces;
+}
+
+void ReBotSystemHardware::write_state(
+  const hardware_interface::StateInterface::SharedPtr & handle, double value)
+{
+  if (handle) {set_state(handle, value, false);}
 }
 
 std::vector<hardware_interface::CommandInterface> ReBotSystemHardware::export_command_interfaces()
@@ -498,14 +505,16 @@ int ReBotSystemHardware::apply_feedback(const damiao::CanFrame & frame)
       continue;
     }
     const auto fb = damiao::parse_feedback(frame, cfg.limits);
-    hw_states_position_[i] = (fb.position - cfg.offset) / cfg.reduction;
-    hw_states_velocity_[i] = fb.velocity / cfg.reduction;
-    hw_states_effort_[i] = fb.torque * cfg.reduction;
-    hw_states_mos_temperature_[i] = fb.t_mos;
-    hw_states_rotor_temperature_[i] = fb.t_rotor;
-    hw_states_fault_code_[i] = static_cast<double>(fb.error);
+    measured_position_[i] = (fb.position - cfg.offset) / cfg.reduction;
     missed_replies_[i] = 0;
-    hw_states_missed_replies_[i] = 0.0;
+    const StateHandles & handles = state_handles_[i];
+    write_state(handles.position, measured_position_[i]);
+    write_state(handles.velocity, fb.velocity / cfg.reduction);
+    write_state(handles.effort, fb.torque * cfg.reduction);
+    write_state(handles.mos_temperature, fb.t_mos);
+    write_state(handles.rotor_temperature, fb.t_rotor);
+    write_state(handles.fault_code, static_cast<double>(fb.error));
+    write_state(handles.missed_replies, 0.0);
     if (damiao::is_fault(fb.error)) {
       if (error_log_counter_++ % 100 == 0) {
         RCLCPP_ERROR(
@@ -555,7 +564,7 @@ hardware_interface::return_type ReBotSystemHardware::write(
       cfg.kp : std::clamp(hw_commands_kp_[i], damiao::kKpMin, damiao::kKpMax);
     // With kp = 0 (e.g. gravity compensation) the position term is unused:
     // follow the measured position so a later kp > 0 starts its ramp there.
-    const double previous = kp > 0.0 ? last_position_command_[i] : hw_states_position_[i];
+    const double previous = kp > 0.0 ? last_position_command_[i] : measured_position_[i];
     // NaN: hold the last sent position. Following the measured position
     // instead gives no holding torque, and the arm sinks under gravity.
     double pos_cmd = std::isnan(hw_commands_position_[i]) ? previous : hw_commands_position_[i];
@@ -563,7 +572,7 @@ hardware_interface::return_type ReBotSystemHardware::write(
     const CommandLimits limits{
       cfg.min_position, cfg.max_position, cfg.max_velocity, cfg.max_position_error,
       cfg.max_position_error_below};
-    pos_cmd = limit_position_command(pos_cmd, previous, hw_states_position_[i], dt, limits);
+    pos_cmd = limit_position_command(pos_cmd, previous, measured_position_[i], dt, limits);
     last_position_command_[i] = pos_cmd;
 
     double vel_cmd = std::isnan(hw_commands_velocity_[i]) ? 0.0 : hw_commands_velocity_[i];
@@ -590,7 +599,7 @@ hardware_interface::return_type ReBotSystemHardware::write(
       return hardware_interface::return_type::ERROR;
     }
     ++missed_replies_[i];
-    hw_states_missed_replies_[i] = static_cast<double>(missed_replies_[i]);
+    write_state(state_handles_[i].missed_replies, static_cast<double>(missed_replies_[i]));
   }
   return hardware_interface::return_type::OK;
 }
