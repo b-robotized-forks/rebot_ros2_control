@@ -171,7 +171,8 @@ private:
 
   /// Best-effort disable of every motor (activation and shutdown paths).
   /// Waits for the confirmation: not for the control loop. Never throws.
-  void disable_all_motors();
+  /// Returns true when all motors confirmed.
+  bool disable_all_motors();
 
   /// Send the disable command once to every motor. Does not wait.
   void send_disable_commands();

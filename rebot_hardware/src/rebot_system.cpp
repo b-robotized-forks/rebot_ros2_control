@@ -417,8 +417,9 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
 hardware_interface::CallbackReturn ReBotSystemHardware::on_deactivate(
   const rclcpp_lifecycle::State & /*previous_state*/)
 {
-  disable_all_motors();
-  RCLCPP_INFO(logger_, "All motors disabled.");
+  if (disable_all_motors()) {
+    RCLCPP_INFO(logger_, "All motors disabled.");
+  }
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -671,11 +672,13 @@ bool ReBotSystemHardware::enable_motor(size_t joint_index)
   return false;
 }
 
-void ReBotSystemHardware::disable_all_motors()
+bool ReBotSystemHardware::disable_all_motors()
 {
-  if (!bridge_ || !bridge_->is_open()) {return;}
+  if (!bridge_ || !bridge_->is_open()) {return false;}
   send_disable_commands();
-  log_unconfirmed(confirm_disabled());
+  const std::vector<bool> confirmed = confirm_disabled();
+  log_unconfirmed(confirmed);
+  return std::all_of(confirmed.begin(), confirmed.end(), [](bool c) {return c;});
 }
 
 void ReBotSystemHardware::send_disable_commands()
