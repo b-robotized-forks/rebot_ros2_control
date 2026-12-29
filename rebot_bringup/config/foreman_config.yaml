@@ -1,0 +1,114 @@
+# Foreman profiles of the reBot Arm B601-DM (mock and real hardware).
+# No autostart_profile: the motors stay off until a profile is requested.
+# All arm controllers use the same command interfaces: each profile activates only one.
+
+hardware:
+  - ReBotB601DM
+
+controllers:
+  joint_state_broadcaster:
+    requires: [ReBotB601DM, active]
+  gripper_controller:
+    requires: [ReBotB601DM, active]
+  mit_trajectory_controller:
+    requires: [ReBotB601DM, active]
+  mit_joint_controller:
+    requires: [ReBotB601DM, active]
+  gravity_compensation_controller:
+    requires: [ReBotB601DM, active]
+  joint_impedance_controller:
+    requires: [ReBotB601DM, active]
+  teleop_stream_controller:
+    requires: [ReBotB601DM, active]
+
+profiles:
+  # Motors off. The driver gets no joint positions in this state: no joint states.
+  inactive:
+    hardware:
+      ReBotB601DM: inactive
+    controllers:
+      joint_state_broadcaster: inactive
+      gripper_controller: inactive
+      mit_trajectory_controller: inactive
+      mit_joint_controller: inactive
+      gravity_compensation_controller: inactive
+      joint_impedance_controller: inactive
+      teleop_stream_controller: inactive
+
+  # Motors on, no controller: the driver holds the last position with its default gains
+  hold:
+    hardware:
+      ReBotB601DM: active
+    controllers:
+      joint_state_broadcaster: active
+      gripper_controller: inactive
+      mit_trajectory_controller: inactive
+      mit_joint_controller: inactive
+      gravity_compensation_controller: inactive
+      joint_impedance_controller: inactive
+      teleop_stream_controller: inactive
+
+  # Trajectories, also for MoveIt and the self-test
+  mit_trajectory:
+    hardware:
+      ReBotB601DM: active
+    controllers:
+      joint_state_broadcaster: active
+      gripper_controller: active
+      mit_trajectory_controller: active
+      mit_joint_controller: inactive
+      gravity_compensation_controller: inactive
+      joint_impedance_controller: inactive
+      teleop_stream_controller: inactive
+
+  # Direct position, velocity, kp, kd and effort commands
+  mit_joint:
+    hardware:
+      ReBotB601DM: active
+    controllers:
+      joint_state_broadcaster: active
+      gripper_controller: active
+      mit_trajectory_controller: inactive
+      mit_joint_controller: active
+      gravity_compensation_controller: inactive
+      joint_impedance_controller: inactive
+      teleop_stream_controller: inactive
+
+  # Hand guiding
+  gravity_compensation:
+    hardware:
+      ReBotB601DM: active
+    controllers:
+      joint_state_broadcaster: active
+      gripper_controller: active
+      mit_trajectory_controller: inactive
+      mit_joint_controller: inactive
+      gravity_compensation_controller: active
+      joint_impedance_controller: inactive
+      teleop_stream_controller: inactive
+
+  # Joint impedance control
+  joint_impedance:
+    hardware:
+      ReBotB601DM: active
+    controllers:
+      joint_state_broadcaster: active
+      gripper_controller: active
+      mit_trajectory_controller: inactive
+      mit_joint_controller: inactive
+      gravity_compensation_controller: inactive
+      joint_impedance_controller: active
+      teleop_stream_controller: inactive
+
+  # Teleoperation
+  teleop_stream:
+    hardware:
+      ReBotB601DM: active
+    controllers:
+      joint_state_broadcaster: active
+      gripper_controller: active
+      mit_trajectory_controller: inactive
+      mit_joint_controller: inactive
+      gravity_compensation_controller: inactive
+      joint_impedance_controller: inactive
+      teleop_stream_controller: active

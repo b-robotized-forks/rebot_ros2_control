@@ -25,6 +25,7 @@ Supported platforms: **Ubuntu 24.04 + ROS 2 Jazzy** and **Ubuntu 26.04 + ROS 2 L
 source /opt/ros/jazzy/setup.bash   # or: /opt/ros/lyrical/setup.bash
 mkdir -p ~/rebot_ws/src && cd ~/rebot_ws/src
 git clone https://github.com/Eaglewzw/rebot_ros2_control.git
+git clone https://github.com/ros-controls/foreman.git
 
 cd ~/rebot_ws
 rosdep install --from-paths src --ignore-src -r -y
@@ -53,55 +54,69 @@ Run the unit tests: `colcon test --event-handlers console_direct+ && colcon test
 ### 1. URDF model preview / mock simulation
 ```bash
 # Preview the URDF model only
-ros2 launch rebot_description view_robot.launch.py
+ros2 launch rebot_description view_robot.launch.xml
 
 # Mock control stack
-ros2 launch rebot_bringup bringup.launch.py
+ros2 launch rebot_bringup bringup.launch.xml
 
 # Mock MoveIt 2
-ros2 launch rebot_moveit_config demo.launch.py
+ros2 launch rebot_moveit_config demo.launch.xml
 ```
 
 ### 2. Start the real arm (example with SocketCAN `can0`; for the serial bridge, use `serial_port:=/dev/ttyACM0` instead)
 ```bash
 # Basic control stack
-ros2 launch rebot_bringup bringup.launch.py \
+ros2 launch rebot_bringup bringup.launch.xml \
   use_mock_hardware:=false can_interface:=can0
 
 # Sequential self-test of the seven motors (move_duration:=3.0 is recommended for the first run)
-ros2 launch rebot_bringup self_test.launch.py \
+ros2 launch rebot_bringup self_test.launch.xml \
   use_mock_hardware:=false can_interface:=can0 move_duration:=3.0
 
 # MoveIt 2 planning and execution (use Plan to check that the motion is safe, then Execute)
-ros2 launch rebot_moveit_config demo.launch.py \
+ros2 launch rebot_moveit_config demo.launch.xml \
   use_mock_hardware:=false can_interface:=can0 use_rviz:=true
 ```
 
-### 3. Activate the hardware and the controllers
+### 3. Start the arm with a Foreman profile
 
-The launch files do not switch on the motors. This also applies to the mock hardware. The controllers are loaded, but `inactive`. Activate the hardware first, then the controllers:
+The launch files do not switch on the motors. This also applies to the mock hardware. The controllers are loaded, but `inactive`. [Foreman](https://github.com/ros-controls/foreman) activates the hardware and the controllers when you request a profile:
 
 ```bash
 # Switches on the motors (real arm)
-ros2 control set_hardware_component_state ReBotB601DM active
-
-ros2 control switch_controllers \
-  --activate joint_state_broadcaster mit_trajectory_controller gripper_controller
+ros2 service call /foreman/set_profile foreman_msgs/srv/SetProfile "{profile: 'mit_trajectory'}"
 ```
 
-Use the same commands to start again after a hardware error.
+| Profile | Motors | Active arm controller |
+|---|---|---|
+| `inactive` | off | none, also no joint states |
+| `hold` | on | none, the driver holds the position without gravity compensation: the arm can sink a few degrees |
+| `mit_trajectory` | on | `mit_trajectory_controller` (also for MoveIt and the self-test) |
+| `mit_joint` | on | `mit_joint_controller` |
+| `gravity_compensation` | on | `gravity_compensation_controller` (hand guiding) |
+| `joint_impedance` | on | `joint_impedance_controller` |
+| `teleop_stream` | on | `teleop_stream_controller` |
 
-> ⚠️ The self-test waits 60 s for these commands. The arm starts to move as soon as the controllers are active.
+Request another profile to switch the controller. `/foreman/status` shows the current profile and the errors.
 
-### 4. Switch controllers at runtime
+After a hardware error, request the profile again. The first answer can still show the old error. On Lyrical, Foreman does not notice the hardware error. Run this command first (the motors stay off):
+
 ```bash
+ros2 control set_hardware_component_state ReBotB601DM unconfigured
+```
+
+> ⚠️ The motors do not hold the arm in the profile `inactive`, after a hardware error or without power. Assume that the arm falls: move it to a rest position or support it first. Use `hold` for a pause.
+
+> ⚠️ The self-test waits 60 s for the profile `mit_trajectory`. The arm starts to move as soon as the controllers are active.
+
+### 4. Start the arm without Foreman
+```bash
+ros2 control set_hardware_component_state ReBotB601DM active
+ros2 control switch_controllers \
+  --activate joint_state_broadcaster mit_trajectory_controller gripper_controller
+
 # Show the states of all controllers
 ros2 control list_controllers
-
-# Switch to zero-gravity hand guiding
-ros2 control switch_controllers \
-  --deactivate mit_trajectory_controller \
-  --activate gravity_compensation_controller
 ```
 
 ## Documentation

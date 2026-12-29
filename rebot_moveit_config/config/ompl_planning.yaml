@@ -1,48 +1,52 @@
-planning_plugins:
-  - ompl_interface/OMPLPlanner
-start_state_max_bounds_error: 0.1
-jiggle_fraction: 0.05
+/**:
+  ros__parameters:
+    ompl:
+      planning_plugins:
+        - ompl_interface/OMPLPlanner
+      start_state_max_bounds_error: 0.1
+      jiggle_fraction: 0.05
 
-# Jazzy format: request and response adapters are separate lists.
-request_adapters:
-  - default_planning_request_adapters/ResolveConstraintFrames
-  - default_planning_request_adapters/ValidateWorkspaceBounds
-  - default_planning_request_adapters/CheckStartStateBounds
-  - default_planning_request_adapters/CheckStartStateCollision
-response_adapters:
-  - default_planning_response_adapters/AddTimeOptimalParameterization
-  - default_planning_response_adapters/ValidateSolution
-  - default_planning_response_adapters/DisplayMotionPath
+      # Jazzy format: request and response adapters are separate lists.
+      request_adapters:
+        - default_planning_request_adapters/ResolveConstraintFrames
+        - default_planning_request_adapters/ValidateWorkspaceBounds
+        - default_planning_request_adapters/CheckStartStateBounds
+        - default_planning_request_adapters/CheckStartStateCollision
+      response_adapters:
+        - default_planning_response_adapters/AddTimeOptimalParameterization
+        - default_planning_response_adapters/ValidateSolution
+        - default_planning_response_adapters/DisplayMotionPath
 
-arm:
-  default_planner_config: RRTConnect
-  planner_configs:
-    - RRTConnect
-    - RRTstar
-    - BiTRRT
-    - EST
-    - PRMstar
-  projection_evaluator: joints(joint1,joint2)
-  longest_valid_segment_fraction: 0.005
-  # Scaling limits each plan request; joint_limits.yaml supplies the physical
-  # commissioning envelope. MIT kp/kd are separate hardware-loop parameters.
-  max_velocity_scaling_factor: 0.20
-  max_acceleration_scaling_factor: 0.20
+      arm:
+        default_planner_config: RRTConnect
+        planner_configs:
+          - RRTConnect
+          - RRTstar
+          - BiTRRT
+          - EST
+          - PRMstar
+        projection_evaluator: joints(joint1,joint2)
+        longest_valid_segment_fraction: 0.005
+        # Scaling limits each plan request; joint_limits.yaml supplies the physical
+        # commissioning envelope. MIT kp/kd are separate hardware-loop parameters.
+        max_velocity_scaling_factor: 0.20
+        max_acceleration_scaling_factor: 0.20
 
-  RRTConnect:
-    type: geometric::RRTConnect
-    range: 0.0
-  RRTstar:
-    type: geometric::RRTstar
-    range: 0.0
-    goal_bias: 0.05
-    delay_collision_checking: 1
-  BiTRRT:
-    type: geometric::BiTRRT
-    range: 0.0
-  EST:
-    type: geometric::EST
-    range: 0.0
-    goal_bias: 0.05
-  PRMstar:
-    type: geometric::PRMstar
+      planner_configs:
+        RRTConnect:
+          type: geometric::RRTConnect
+          range: 0.0
+        RRTstar:
+          type: geometric::RRTstar
+          range: 0.0
+          goal_bias: 0.05
+          delay_collision_checking: 1
+        BiTRRT:
+          type: geometric::BiTRRT
+          range: 0.0
+        EST:
+          type: geometric::EST
+          range: 0.0
+          goal_bias: 0.05
+        PRMstar:
+          type: geometric::PRMstar

@@ -291,8 +291,8 @@ class ArmSelfTest(Node):
     def _wait_for_system(self):
         required = ARM_JOINTS + [GRIPPER_JOINT]
         self.get_logger().info(
-            "Waiting for the joint states and action servers: activate the hardware "
-            "and the controllers now")
+            "Waiting for the joint states and action servers: request the Foreman profile "
+            "'mit_trajectory' now")
         self._spin_until(
             lambda: all(joint in self.positions for joint in required),
             self.startup_timeout, "waiting for complete /joint_states")
