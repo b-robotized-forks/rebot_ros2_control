@@ -330,11 +330,22 @@ hardware_interface::CallbackReturn ReBotSystemHardware::on_activate(
           logger_, "Joint '%s': failed to write to serial bridge.", info_.joints[i].name.c_str());
         return hardware_interface::CallbackReturn::ERROR;
       }
-      const size_t got = bridge_->receive_for(rx, kMaxRxFramesPerCycle, activate_timeout_ms_);
-      for (size_t f = 0; f < got; ++f) {
-        const int joint = apply_feedback(rx[f]);
-        if (joint == static_cast<int>(i)) {got_state = true;}
-        if (joint == -2) {fault = true;}
+      // Late replies of other motors must not end the attempt.
+      const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(activate_timeout_ms_);
+      bool replied = false;
+      while (!replied && std::chrono::steady_clock::now() < deadline) {
+        const size_t got = bridge_->receive_for(rx, kMaxRxFramesPerCycle, 1);
+        for (size_t f = 0; f < got; ++f) {
+          const int result = apply_feedback(rx[f]);
+          if (find_joint(rx[f]) != static_cast<int>(i)) {continue;}
+          replied = true;
+          if (result == -2) {
+            fault = true;
+          } else {
+            got_state = true;
+          }
+        }
       }
     }
     if (!got_state) {
