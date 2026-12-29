@@ -57,16 +57,16 @@ Run the unit tests: `colcon test --event-handlers console_direct+ && colcon test
 ros2 launch rebot_description view_robot.launch.xml
 
 # Mock control stack
-ros2 launch rebot_bringup bringup.launch.xml
+ros2 launch rebot_bringup bringup_mock.launch.xml
 
 # Mock MoveIt 2
 ros2 launch rebot_moveit_config demo.launch.xml
 ```
 
-### 2. Start the real arm (example with SocketCAN `can0`; for the serial bridge, use `serial_port:=/dev/ttyACM0` instead)
+### 2. Start the real arm on this PC (example with SocketCAN `can0`; for the serial bridge, use `serial_port:=/dev/ttyACM0` instead)
 ```bash
 # Basic control stack
-ros2 launch rebot_bringup bringup.launch.xml \
+ros2 launch rebot_bringup bringup_mock.launch.xml \
   use_mock_hardware:=false can_interface:=can0
 
 # Sequential self-test of the seven motors (move_duration:=3.0 is recommended for the first run)
@@ -78,7 +78,22 @@ ros2 launch rebot_moveit_config demo.launch.xml \
   use_mock_hardware:=false can_interface:=can0 use_rviz:=true
 ```
 
-### 3. Start the arm with a Foreman profile
+### 3. Start the real arm on the b»controlled box
+
+`bringup_real.launch.xml` starts no controller manager. It uses `/b_controlled_box_cm` on the box.
+
+1. Copy `rebot_bringup/config/ros2_control_controllers.yaml` to the folder `b-controlled-box` in the active configuration of the box. Copy it again after each change.
+2. Start the launch file on the PC. `serial_port` and `can_interface` are the devices on the box:
+
+```bash
+ros2 launch rebot_bringup bringup_real.launch.xml serial_port:=/dev/ttyACM0
+```
+
+> ⚠️ Use this launch file only with the b»controlled box. The controller manager of the standard ros2_control switches on the motors as soon as it gets the robot description.
+
+For the `ros2 control` commands in the next sections, add `-c /b_controlled_box_cm`.
+
+### 4. Start the arm with a Foreman profile
 
 The launch files do not switch on the motors. This also applies to the mock hardware. The controllers are loaded, but `inactive`. [Foreman](https://github.com/ros-controls/foreman) activates the hardware and the controllers when you request a profile:
 
@@ -109,7 +124,7 @@ ros2 control set_hardware_component_state ReBotB601DM unconfigured
 
 > ⚠️ The self-test waits 60 s for the profile `mit_trajectory`. The arm starts to move as soon as the controllers are active.
 
-### 4. Start the arm without Foreman
+### 5. Start the arm without Foreman
 ```bash
 ros2 control set_hardware_component_state ReBotB601DM active
 ros2 control switch_controllers \

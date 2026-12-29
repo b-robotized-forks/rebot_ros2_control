@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<!--
+  Copyright 2026 Eaglewzw
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  Starts the controller manager, the controllers, Foreman and RViz2 for the reBot Arm B601-DM.
+  The motors stay off: request a Foreman profile to start the arm (see README).
+
+  Mock hardware:  ros2 launch rebot_bringup bringup_mock.launch.xml
+  Real arm on this PC:
+    ros2 launch rebot_bringup bringup_mock.launch.xml use_mock_hardware:=false can_interface:=can0
+  Real arm on the b»controlled box: bringup_real.launch.xml
+-->
+<launch>
+  <arg name="use_rviz" default="true" description="Start RViz2"/>
+  <arg name="use_mock_hardware" default="true"
+       description="true: simulation with mock_components, false: real arm (SocketCAN or Damiao USB-CAN bridge)"/>
+  <arg name="can_interface" default=""
+       description="SocketCAN interface, for example can0. When set, it is used instead of serial_port."/>
+  <arg name="serial_port" default="/dev/ttyACM0"
+       description="Serial port of the Damiao USB-CAN bridge, used when can_interface is empty"/>
+  <arg name="prefix" default="" description="Prefix of the joint and link names"/>
+
+  <let name="controllers_file" value="$(find-pkg-share rebot_bringup)/config/ros2_control_controllers.yaml"/>
+  <let name="robot_description"
+       value="$(command '$(find-exec xacro) $(find-pkg-share rebot_description)/urdf/rebot_b601_dm.urdf.xacro \
+                        prefix:=\'$(var prefix)\' \
+                        use_mock_hardware:=$(var use_mock_hardware) \
+                        can_interface:=\'$(var can_interface)\' \
+                        serial_port:=\'$(var serial_port)\'')"/>
+
+  <node pkg="robot_state_publisher" exec="robot_state_publisher" output="both">
+    <param name="robot_description" value="$(var robot_description)" type="str"/>
+  </node>
+
+  <node pkg="controller_manager" exec="ros2_control_node" output="both" on_exit="shutdown">
+    <param from="$(var controllers_file)"/>
+    <remap from="~/robot_description" to="/robot_description"/>
+  </node>
+
+  <!-- Only loads and configures the controllers. -->
+  <node pkg="controller_manager" exec="spawner" output="both"
+        args="joint_state_broadcaster
+              gripper_controller
+              mit_trajectory_controller
+              mit_joint_controller
+              gravity_compensation_controller
+              joint_impedance_controller
+              teleop_stream_controller
+              --inactive
+              --param-file $(var controllers_file)
+              --controller-manager-timeout 30"/>
+
+  <!-- Waits for a profile request, does not start the hardware on its own. -->
+  <include file="$(find-pkg-share foreman)/launch/foreman.launch.xml">
+    <arg name="config_package" value="rebot_bringup"/>
+    <arg name="config_file" value="config/foreman_config.yaml"/>
+    <arg name="controller_manager" value="controller_manager"/>
+  </include>
+
+  <node if="$(var use_rviz)" pkg="rviz2" exec="rviz2" output="both"
+        args="-d $(find-pkg-share rebot_description)/rviz/rebot.rviz -f world">
+    <env name="LC_ALL" value="en_US.UTF-8"/>
+  </node>
+</launch>

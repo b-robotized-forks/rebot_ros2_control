@@ -53,7 +53,7 @@
     <param from="$(var config_dir)/joint_limits.yaml"/>
   </node>
 
-  <include file="$(find-pkg-share rebot_bringup)/launch/bringup.launch.xml">
+  <include file="$(find-pkg-share rebot_bringup)/launch/bringup_mock.launch.xml">
     <arg name="use_mock_hardware" value="$(var use_mock_hardware)"/>
     <arg name="can_interface" value="$(var can_interface)"/>
     <arg name="serial_port" value="$(var serial_port)"/>

@@ -14,27 +14,27 @@
   See the License for the specific language governing permissions and
   limitations under the License.
 
-  Starts ros2_control, the controllers, Foreman and RViz2 for the reBot Arm B601-DM.
-  The motors stay off: request a Foreman profile to start the arm (see README).
+  Starts the controllers, Foreman and RViz2 for the real reBot Arm B601-DM on the b»controlled box.
+  The controller manager runs on the box: this launch file does not start one.
+  The box reads the controllers from its own copy of ros2_control_controllers.yaml (see README).
+  The motors stay off: request a Foreman profile to start the arm. This needs a controller manager
+  from our ros2_control branches. The standard ros2_control switches on the motors at once.
 
-  Mock hardware:  ros2 launch rebot_bringup bringup.launch.xml
-  Real arm:       ros2 launch rebot_bringup bringup.launch.xml use_mock_hardware:=false can_interface:=can0
+  ros2 launch rebot_bringup bringup_real.launch.xml serial_port:=/dev/ttyACM0
 -->
 <launch>
   <arg name="use_rviz" default="true" description="Start RViz2"/>
-  <arg name="use_mock_hardware" default="true"
-       description="true: simulation with mock_components, false: real arm (SocketCAN or Damiao USB-CAN bridge)"/>
   <arg name="can_interface" default=""
-       description="SocketCAN interface, for example can0. When set, it is used instead of serial_port."/>
+       description="SocketCAN interface of the box, for example can0. When set, it is used instead of serial_port."/>
   <arg name="serial_port" default="/dev/ttyACM0"
-       description="Serial port of the Damiao USB-CAN bridge, used when can_interface is empty"/>
+       description="Serial port of the Damiao USB-CAN bridge on the box, used when can_interface is empty"/>
   <arg name="prefix" default="" description="Prefix of the joint and link names"/>
 
-  <let name="controllers_file" value="$(find-pkg-share rebot_bringup)/config/ros2_control_controllers.yaml"/>
+  <let name="cm_name" value="b_controlled_box_cm"/>
   <let name="robot_description"
        value="$(command '$(find-exec xacro) $(find-pkg-share rebot_description)/urdf/rebot_b601_dm.urdf.xacro \
                         prefix:=\'$(var prefix)\' \
-                        use_mock_hardware:=$(var use_mock_hardware) \
+                        use_mock_hardware:=false \
                         can_interface:=\'$(var can_interface)\' \
                         serial_port:=\'$(var serial_port)\'')"/>
 
@@ -42,13 +42,10 @@
     <param name="robot_description" value="$(var robot_description)" type="str"/>
   </node>
 
-  <node pkg="controller_manager" exec="ros2_control_node" output="both" on_exit="shutdown">
-    <param from="$(var controllers_file)"/>
-    <remap from="~/robot_description" to="/robot_description"/>
-  </node>
-
-  <!-- Only loads and configures the controllers. -->
+  <!-- Only loads and configures the controllers. The parameter file has no path: the spawner reads it
+       from cwd, the box reads the file with the same name from its own folder. -->
   <node pkg="controller_manager" exec="spawner" output="both"
+        cwd="$(find-pkg-share rebot_bringup)/config"
         args="joint_state_broadcaster
               gripper_controller
               mit_trajectory_controller
@@ -57,14 +54,15 @@
               joint_impedance_controller
               teleop_stream_controller
               --inactive
-              --param-file $(var controllers_file)
+              --controller-manager /$(var cm_name)
+              --param-file ros2_control_controllers.yaml
               --controller-manager-timeout 30"/>
 
   <!-- Waits for a profile request, does not start the hardware on its own. -->
   <include file="$(find-pkg-share foreman)/launch/foreman.launch.xml">
     <arg name="config_package" value="rebot_bringup"/>
     <arg name="config_file" value="config/foreman_config.yaml"/>
-    <arg name="controller_manager" value="controller_manager"/>
+    <arg name="controller_manager" value="$(var cm_name)"/>
   </include>
 
   <node if="$(var use_rviz)" pkg="rviz2" exec="rviz2" output="both"

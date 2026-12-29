@@ -61,7 +61,8 @@
 
   <xacro:macro name="rebot_b601_dm_ros2_control"
                params="name prefix:='' use_mock_hardware:=true sim_gazebo:=false can_interface:='' serial_port:=/dev/ttyACM0 baud_rate:=921600">
-    <ros2_control name="${name}" type="system">
+    <!-- 100 Hz, also in a faster controller manager: the serial bridge is too slow for more. -->
+    <ros2_control name="${name}" type="system" rw_rate="100">
       <hardware>
         <xacro:if value="${sim_gazebo}">
           <plugin>gz_ros2_control/GazeboSimSystem</plugin>

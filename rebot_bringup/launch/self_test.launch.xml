@@ -26,7 +26,7 @@
        description="Serial port of the Damiao USB-CAN bridge, used when can_interface is empty"/>
   <arg name="move_duration" default="3.0" description="Duration of each motion in seconds"/>
 
-  <include file="$(find-pkg-share rebot_bringup)/launch/bringup.launch.xml">
+  <include file="$(find-pkg-share rebot_bringup)/launch/bringup_mock.launch.xml">
     <arg name="use_mock_hardware" value="$(var use_mock_hardware)"/>
     <arg name="can_interface" value="$(var can_interface)"/>
     <arg name="serial_port" value="$(var serial_port)"/>
