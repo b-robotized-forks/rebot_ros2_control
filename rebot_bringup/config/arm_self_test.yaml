@@ -29,7 +29,8 @@ arm_self_test:
     limit_margin: 0.03
 
     state_timeout: 0.5
-    startup_timeout: 15.0
+    # Time to activate the hardware and the controllers by hand.
+    startup_timeout: 60.0
     action_timeout: 10.0
 
     gripper_max_effort: 5.0

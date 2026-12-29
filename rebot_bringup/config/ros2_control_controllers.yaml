@@ -10,7 +10,7 @@
 #   - gripper_controller                 gripper_joint1 only   (always on)
 #   - ARM controllers all claim the full MIT tuple of joint1..joint6 and are
 #     therefore MUTUALLY EXCLUSIVE — exactly one may be active at a time:
-#       joint_trajectory_controller      (position only, official)
+#       joint_trajectory_controller      (position and velocity, official)
 #       mit_joint_controller             (five-tuple passthrough)
 #       gravity_compensation_controller  (zero-g hand guiding)
 #       mit_trajectory_controller        (MIT trajectory + gravity ff)
@@ -27,6 +27,11 @@ controller_manager:
   ros__parameters:
     update_rate: 100
 
+    # The motors are off after the launch: activate the hardware by hand (see README).
+    hardware_components_initial_state:
+      unconfigured:
+        - ReBotB601DM
+
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
 
@@ -34,7 +39,7 @@ controller_manager:
       type: joint_trajectory_controller/JointTrajectoryController
 
     gripper_controller:
-      type: position_controllers/GripperActionController
+      type: parallel_gripper_action_controller/GripperActionController
 
     mit_joint_controller:
       type: rebot_controllers/MitJointController
@@ -92,7 +97,7 @@ joint_trajectory_controller:
       goal_time: 0.0
 
 # ==============================================================================
-# Parallel gripper: GripperCommand action on
+# Parallel gripper: ParallelGripperCommand action on
 # /gripper_controller/gripper_cmd (position in metres, 0.0 closed, 0.0715 open;
 # the hardware clamps at 0.0715 and ramps at 10 mm/s, see the ros2_control xacro;
 # gripper_joint2 mimics gripper_joint1 in the URDF)

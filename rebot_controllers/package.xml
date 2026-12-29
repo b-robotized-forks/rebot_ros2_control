@@ -30,6 +30,7 @@
   <depend>trajectory_msgs</depend>
   <depend>rebot_msgs</depend>
   <depend>kdl_parser</depend>
+  <depend>orocos_kdl_vendor</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>controller_manager</test_depend>

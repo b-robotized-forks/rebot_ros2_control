@@ -163,7 +163,7 @@ def print_summary(node, samples, mock):
             f"{joint:<7} {peak(errors):.6f}   {rms(errors):.6f}   {errors[-1]:+.6f}    "
             f"{peak(desired_velocity):.6f}        {peak(actual_velocity):.6f}")
     if mock:
-        node.get_logger().warn(
+        node.get_logger().warning(
             "Mock dynamics are disabled: actual-velocity and smoothness metrics "
             "are not physical results.")
 

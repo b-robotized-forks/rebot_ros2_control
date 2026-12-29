@@ -77,9 +77,25 @@ ros2 launch rebot_moveit_config demo.launch.py \
   use_mock_hardware:=false can_interface:=can0 use_rviz:=true
 ```
 
-### 3. Switch controllers at runtime
+### 3. Activate the hardware and the controllers
+
+The launch files do not switch on the motors. This also applies to the mock hardware. The controllers are loaded, but `inactive`. Activate the hardware first, then the controllers:
+
 ```bash
-# Show the states (joint_state_broadcaster / mit_trajectory_controller / gripper_controller should be active)
+# Switches on the motors (real arm)
+ros2 control set_hardware_component_state ReBotB601DM active
+
+ros2 control switch_controllers \
+  --activate joint_state_broadcaster mit_trajectory_controller gripper_controller
+```
+
+Use the same commands to start again after a hardware error.
+
+> ⚠️ The self-test waits 60 s for these commands. The arm starts to move as soon as the controllers are active.
+
+### 4. Switch controllers at runtime
+```bash
+# Show the states of all controllers
 ros2 control list_controllers
 
 # Switch to zero-gravity hand guiding

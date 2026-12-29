@@ -134,7 +134,7 @@ class MitTuningStep(Node):
             ):
                 rclpy.spin_once(self, timeout_sec=0.05)
             if not result_future.done():
-                self.get_logger().warn(
+                self.get_logger().warning(
                     "Canceling active MIT trajectory for the requested safety check")
                 self.cancel()
         rclpy.spin_until_future_complete(self, result_future)
@@ -196,7 +196,7 @@ def main():
     try:
         exit_code = node.run()
     except KeyboardInterrupt:
-        node.get_logger().warn("Interrupted; canceling the active MIT trajectory")
+        node.get_logger().warning("Interrupted; canceling the active MIT trajectory")
         node.cancel()
     except RuntimeError as exc:
         node.get_logger().error(str(exc))

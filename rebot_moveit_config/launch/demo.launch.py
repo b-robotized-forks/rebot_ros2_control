@@ -98,7 +98,7 @@ def generate_launch_description():
         MoveItConfigsBuilder("rebot_b601_dm", package_name="rebot_moveit_config")
         .robot_description_semantic()
         .robot_description_kinematics()
-        .planning_pipelines()
+        .planning_pipelines(pipelines=["ompl", "pilz_industrial_motion_planner"])
         .trajectory_execution()
         .planning_scene_monitor()
         .joint_limits()
@@ -145,23 +145,20 @@ def generate_launch_description():
         output="both",
     )
 
-    # ---- Controller spawners (event-driven sequencing) ----
-    joint_state_spawner = Node(
+    # ---- Controllers: only loaded and configured, activate them by hand (see README) ----
+    controllers_spawner = Node(
         package="controller_manager",
         executable="spawner",
-        arguments=["joint_state_broadcaster", "--controller-manager-timeout", "30"],
-        output="both",
-    )
-    mit_trajectory_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["mit_trajectory_controller", "--controller-manager-timeout", "30"],
-        output="both",
-    )
-    gripper_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["gripper_controller", "--controller-manager-timeout", "30"],
+        arguments=[
+            "joint_state_broadcaster",
+            "mit_trajectory_controller",
+            "gripper_controller",
+            "--inactive",
+            "--param-file",
+            controllers_path,
+            "--controller-manager-timeout",
+            "30",
+        ],
         output="both",
     )
 
@@ -184,15 +181,9 @@ def generate_launch_description():
         output="both",
     )
 
-    delay_controllers_after_jsb = RegisterEventHandler(
+    delay_moveit_after_controllers = RegisterEventHandler(
         OnProcessExit(
-            target_action=joint_state_spawner,
-            on_exit=[mit_trajectory_spawner, gripper_spawner],
-        )
-    )
-    delay_moveit_after_trajectory = RegisterEventHandler(
-        OnProcessExit(
-            target_action=mit_trajectory_spawner,
+            target_action=controllers_spawner,
             on_exit=[move_group_node, rviz_node],
         )
     )
@@ -203,8 +194,7 @@ def generate_launch_description():
             control_node_exit_handler,
             control_node,
             rsp_node,
-            joint_state_spawner,
-            delay_controllers_after_jsb,
-            delay_moveit_after_trajectory,
+            controllers_spawner,
+            delay_moveit_after_controllers,
         ]
     )

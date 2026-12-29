@@ -26,9 +26,8 @@
 # ==============================================================================
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, RegisterEventHandler
+from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
-from launch.event_handlers import OnProcessExit
 from launch.substitutions import (
     Command,
     FindExecutable,
@@ -136,46 +135,24 @@ def generate_launch_description():
     )
 
     # ==========================================================================
-    # 3. Controller spawners (event-driven sequencing per ros2_control_demos)
+    # 3. Controllers
+    # Only loaded and configured. Activate the hardware first and then the
+    # controllers by hand (see README).
     # ==========================================================================
-    joint_state_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["joint_state_broadcaster", "--controller-manager-timeout", "30"],
-        output="both",
-    )
-
-    # MIT trajectory control is the default arm controller. It supplies the
-    # full Damiao MIT tuple and gravity feed-forward; MoveIt integration is
-    # handled by rebot_moveit_config.
-    mit_trajectory_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["mit_trajectory_controller", "--controller-manager-timeout", "30"],
-        output="both",
-    )
-
-    gripper_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["gripper_controller", "--controller-manager-timeout", "30"],
-        output="both",
-    )
-
-    # Other MIT-mode controllers are loaded inactive. Activate exactly one arm
-    # controller at a time, e.g.:
-    #   ros2 control switch_controllers \
-    #       --deactivate mit_trajectory_controller \
-    #       --activate gravity_compensation_controller
-    custom_controllers_spawner = Node(
+    controllers_spawner = Node(
         package="controller_manager",
         executable="spawner",
         arguments=[
+            "joint_state_broadcaster",
+            "gripper_controller",
+            "mit_trajectory_controller",
             "mit_joint_controller",
             "gravity_compensation_controller",
             "joint_impedance_controller",
             "teleop_stream_controller",
             "--inactive",
+            "--param-file",
+            controllers_path,
             "--controller-manager-timeout",
             "30",
         ],
@@ -193,24 +170,12 @@ def generate_launch_description():
         output="both",
     )
 
-    delay_controllers_after_jsb = RegisterEventHandler(
-        event_handler=OnProcessExit(
-            target_action=joint_state_spawner,
-            on_exit=[
-                mit_trajectory_spawner,
-                gripper_spawner,
-                custom_controllers_spawner,
-                rviz_node,
-            ],
-        )
-    )
-
     return LaunchDescription(
         declared_arguments
         + [
             controller_manager_node,
             robot_state_publisher_node,
-            joint_state_spawner,
-            delay_controllers_after_jsb,
+            controllers_spawner,
+            rviz_node,
         ]
     )

@@ -22,7 +22,7 @@ import time
 
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration
-from control_msgs.action import FollowJointTrajectory, GripperCommand
+from control_msgs.action import FollowJointTrajectory, ParallelGripperCommand
 from control_msgs.msg import DynamicJointState, JointTolerance
 import rclpy
 from rclpy.action import ActionClient
@@ -107,7 +107,7 @@ class ArmSelfTest(Node):
             self, FollowJointTrajectory,
             f"/{self.arm_controller}/follow_joint_trajectory")
         self.gripper_client = ActionClient(
-            self, GripperCommand,
+            self, ParallelGripperCommand,
             f"/{self.gripper_controller}/gripper_cmd")
 
     def _declare_parameters(self):
@@ -290,7 +290,9 @@ class ArmSelfTest(Node):
 
     def _wait_for_system(self):
         required = ARM_JOINTS + [GRIPPER_JOINT]
-        self.get_logger().info("Waiting for complete joint state and action servers")
+        self.get_logger().info(
+            "Waiting for the joint states and action servers: activate the hardware "
+            "and the controllers now")
         self._spin_until(
             lambda: all(joint in self.positions for joint in required),
             self.startup_timeout, "waiting for complete /joint_states")
@@ -378,7 +380,7 @@ class ArmSelfTest(Node):
         if wrapped is None:
             raise RuntimeError(f"{label} returned no result")
         if wrapped.status != GoalStatus.STATUS_SUCCEEDED:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"{label} reported failure: "
                 f"{self._action_result_detail(wrapped)}")
         return wrapped
@@ -443,9 +445,16 @@ class ArmSelfTest(Node):
                 f"{', '.join(outside)}; "
                 f"{self._action_result_detail(return_result)}")
         if return_result.status != GoalStatus.STATUS_SUCCEEDED:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"{joint} return action aborted, but measured starting pose "
                 "is within tolerance")
+
+    def _gripper_goal(self, position):
+        goal = ParallelGripperCommand.Goal()
+        goal.command.name = [GRIPPER_JOINT]
+        goal.command.position = [position]
+        goal.command.effort = [self.gripper_max_effort]
+        return goal
 
     def _test_gripper(self):
         self._require_fresh_state([GRIPPER_JOINT])
@@ -455,9 +464,7 @@ class ArmSelfTest(Node):
         commanded = abs(target - start)
         self.get_logger().info(
             f"Testing {GRIPPER_JOINT}: {start:.4f} -> {target:.4f} m")
-        goal = GripperCommand.Goal()
-        goal.command.position = target
-        goal.command.max_effort = self.gripper_max_effort
+        goal = self._gripper_goal(target)
         action_result = self._execute_goal(
             self.gripper_client, goal, "gripper test")
         self._settle()
@@ -484,7 +491,7 @@ class ArmSelfTest(Node):
 
     def _move_and_verify_pose(
             self, arm_target, gripper_target, pose_label):
-        self.get_logger().warn(
+        self.get_logger().warning(
             f"Moving the arm and gripper to the {pose_label}")
         action_errors = []
         arm_result = None
@@ -494,9 +501,7 @@ class ArmSelfTest(Node):
                 f"arm {pose_label}")
         except RuntimeError as exc:
             action_errors.append(f"arm action: {exc}")
-        gripper_goal = GripperCommand.Goal()
-        gripper_goal.command.position = gripper_target
-        gripper_goal.command.max_effort = self.gripper_max_effort
+        gripper_goal = self._gripper_goal(gripper_target)
         gripper_result = None
         try:
             gripper_result = self._execute_goal(
@@ -532,7 +537,7 @@ class ArmSelfTest(Node):
                 result is not None
                 and result.status != GoalStatus.STATUS_SUCCEEDED
                 for result in [arm_result, gripper_result]):
-            self.get_logger().warn(
+            self.get_logger().warning(
                 "A return action reported failure, but every motor is "
                 f"measured within {pose_label} tolerance")
         self.get_logger().info(
@@ -547,7 +552,7 @@ class ArmSelfTest(Node):
         ros_summary = ", ".join(
             f"{joint}={position:.4f}"
             for joint, position in zip(ARM_JOINTS, self.initial_positions))
-        self.get_logger().warn(
+        self.get_logger().warning(
             f"Moving to configured physical initial pose: {physical_summary}")
         self.get_logger().info(f"ROS controller target: {ros_summary}")
         self._move_and_verify_pose(
@@ -590,7 +595,7 @@ class ArmSelfTest(Node):
                         f"Final-pose return failed: {return_exc}")
                     self._cancel_active_goal()
             raise RuntimeError(str(exc))
-        self.get_logger().warn(
+        self.get_logger().warning(
             "Self-test is starting; keep the robot workspace clear")
         failure = None
         try:
