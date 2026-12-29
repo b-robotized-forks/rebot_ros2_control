@@ -70,8 +70,20 @@ target_link_libraries(${PROJECT_NAME}
   mit_trajectory_controller_parameters
   joint_impedance_controller_parameters
   teleop_stream_controller_parameters
+  controller_interface::controller_interface
+  hardware_interface::hardware_interface
+  kdl_parser::kdl_parser
+  pluginlib::pluginlib
+  rclcpp::rclcpp
+  rclcpp_action::rclcpp_action
+  rclcpp_lifecycle::rclcpp_lifecycle
+  realtime_tools::realtime_tools
+  ${control_msgs_TARGETS}
+  ${lifecycle_msgs_TARGETS}
+  ${rebot_msgs_TARGETS}
+  ${std_msgs_TARGETS}
+  ${trajectory_msgs_TARGETS}
 )
-ament_target_dependencies(${PROJECT_NAME} ${THIS_PACKAGE_INCLUDE_DEPENDS})
 
 pluginlib_export_plugin_description_file(controller_interface rebot_controllers.xml)
 
@@ -120,8 +132,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_kdl_gravity ${PROJECT_NAME})
 
   ament_add_gtest(test_load_controllers test/test_load_controllers.cpp TIMEOUT 120)
-  target_link_libraries(test_load_controllers ${PROJECT_NAME})
-  ament_target_dependencies(test_load_controllers controller_manager)
+  target_link_libraries(test_load_controllers
+    ${PROJECT_NAME}
+    controller_manager::controller_manager
+  )
 endif()
 
 ament_package()

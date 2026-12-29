@@ -62,6 +62,8 @@ controller_interface::CallbackReturn GravityCompensationController::on_configure
     RCLCPP_ERROR(get_node()->get_logger(), "'joints' parameter is empty");
     return controller_interface::CallbackReturn::ERROR;
   }
+  command_handles_.reserve(params_.joints.size());
+  state_handles_.reserve(params_.joints.size());
   if (params_.rated_torques.size() != params_.joints.size()) {
     RCLCPP_ERROR(
       get_node()->get_logger(), "'rated_torques' must have one entry per joint (%zu != %zu)",
@@ -93,10 +95,9 @@ controller_interface::CallbackReturn GravityCompensationController::on_configure
   positions_.assign(params_.joints.size(), 0.0);
   gravity_torques_.assign(params_.joints.size(), 0.0);
 
-  torque_pub_ = get_node()->create_publisher<TorqueMsg>(
-    "~/gravity_torques", rclcpp::SystemDefaultsQoS());
-  rt_torque_pub_ = std::make_unique<realtime_tools::RealtimePublisher<TorqueMsg>>(torque_pub_);
-  rt_torque_pub_->msg_.data.assign(params_.joints.size(), 0.0);
+  torque_msg_.data.assign(params_.joints.size(), 0.0);
+  rt_torque_pub_ = std::make_unique<realtime_tools::RealtimePublisher<TorqueMsg>>(
+    get_node(), "~/gravity_torques", rclcpp::SystemDefaultsQoS());
 
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -108,6 +109,10 @@ controller_interface::CallbackReturn GravityCompensationController::on_activate(
     !state_handles_.assign(state_interfaces_, params_.joints))
   {
     RCLCPP_ERROR(get_node()->get_logger(), "Failed to order command/state interfaces");
+    return controller_interface::CallbackReturn::ERROR;
+  }
+  if (!read_values(state_handles_.position, positions_)) {
+    RCLCPP_ERROR(get_node()->get_logger(), "Failed to read the joint states");
     return controller_interface::CallbackReturn::ERROR;
   }
   return controller_interface::CallbackReturn::SUCCESS;
@@ -130,9 +135,7 @@ controller_interface::return_type GravityCompensationController::update(
   }
 
   const size_t n = params_.joints.size();
-  for (size_t i = 0; i < n; ++i) {
-    positions_[i] = state_handles_.position[i].get().get_value();
-  }
+  read_values(state_handles_.position, positions_);
   gravity_.compute(positions_, gravity_torques_);
 
   for (size_t i = 0; i < n; ++i) {
@@ -140,18 +143,11 @@ controller_interface::return_type GravityCompensationController::update(
     const double scale = params_.gravity_scale *
       (params_.gravity_scales.size() == n ? params_.gravity_scales[i] : 1.0);
     const double tau = std::clamp(scale * gravity_torques_[i], -limit, limit);
-    command_handles_.position[i].get().set_value(positions_[i]);
-    command_handles_.velocity[i].get().set_value(0.0);
-    command_handles_.kp[i].get().set_value(0.0);
-    command_handles_.kd[i].get().set_value(params_.kd_damping);
-    command_handles_.effort[i].get().set_value(tau);
-    gravity_torques_[i] = tau;
+    command_handles_.write(i, positions_[i], 0.0, 0.0, params_.kd_damping, tau);
+    torque_msg_.data[i] = tau;
   }
 
-  if (rt_torque_pub_ && rt_torque_pub_->trylock()) {
-    for (size_t i = 0; i < n; ++i) {rt_torque_pub_->msg_.data[i] = gravity_torques_[i];}
-    rt_torque_pub_->unlockAndPublish();
-  }
+  rt_torque_pub_->try_publish(torque_msg_);
   return controller_interface::return_type::OK;
 }
 

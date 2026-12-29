@@ -56,6 +56,8 @@ controller_interface::CallbackReturn TeleopStreamController::on_configure(
     RCLCPP_ERROR(get_node()->get_logger(), "'joints' parameter is empty");
     return controller_interface::CallbackReturn::ERROR;
   }
+  command_handles_.reserve(n);
+  state_handles_.reserve(n);
   if (params_.kp.size() != n || params_.kd.size() != n || params_.max_velocity.size() != n ||
     params_.max_acceleration.size() != n)
   {
@@ -68,15 +70,17 @@ controller_interface::CallbackReturn TeleopStreamController::on_configure(
   limiters_.assign(n, RateLimiter{});
   smoothed_.assign(n, 0.0);
   target_.assign(n, 0.0);
+  latest_.positions.assign(n, 0.0);
 
   command_sub_ = get_node()->create_subscription<std_msgs::msg::Float64MultiArray>(
     "~/commands", rclcpp::SensorDataQoS(),
     [this](const std_msgs::msg::Float64MultiArray & msg) {
       if (msg.data.size() != params_.joints.size()) {return;}
-      auto target = std::make_shared<StampedTarget>();
-      target->positions = msg.data;
-      target->stamp = get_node()->now();
-      target_buffer_.writeFromNonRT(target);
+      StampedTarget target;
+      target.positions = msg.data;
+      target.stamp = get_node()->now();
+      target.received = true;
+      target_box_.set(target);
     });
 
   return controller_interface::CallbackReturn::SUCCESS;
@@ -91,13 +95,17 @@ controller_interface::CallbackReturn TeleopStreamController::on_activate(
     RCLCPP_ERROR(get_node()->get_logger(), "Failed to order command/state interfaces");
     return controller_interface::CallbackReturn::ERROR;
   }
+  if (!read_values(state_handles_.position, smoothed_)) {
+    RCLCPP_ERROR(get_node()->get_logger(), "Failed to read the joint states");
+    return controller_interface::CallbackReturn::ERROR;
+  }
   for (size_t i = 0; i < params_.joints.size(); ++i) {
-    smoothed_[i] = state_handles_.position[i].get().get_value();
     target_[i] = smoothed_[i];
     limiters_[i].reset();
   }
   timed_out_ = false;
-  target_buffer_.reset();
+  target_box_.set(StampedTarget{});
+  latest_.received = false;
   return controller_interface::CallbackReturn::SUCCESS;
 }
 
@@ -119,9 +127,13 @@ controller_interface::return_type TeleopStreamController::update(
   const size_t n = params_.joints.size();
   const double dt = period.seconds();
 
-  const auto latest = *target_buffer_.readFromRT();
+  // If the box is locked, the last target stays in use.
+  target_box_.try_get(
+    [this](const StampedTarget & target) {
+      if (target.received) {latest_ = target;}
+    });
   const bool fresh =
-    latest && (time - latest->stamp).seconds() <= params_.command_timeout;
+    latest_.received && (time - latest_.stamp).seconds() <= params_.command_timeout;
 
   if (fresh) {
     if (timed_out_) {
@@ -130,7 +142,7 @@ controller_interface::return_type TeleopStreamController::update(
         "Command stream resumed");
     }
     timed_out_ = false;
-    for (size_t i = 0; i < n; ++i) {target_[i] = latest->positions[i];}
+    std::copy(latest_.positions.begin(), latest_.positions.end(), target_.begin());
   } else if (!timed_out_) {
     // Stream stalled: latch onto the current smoothed position with raised
     // damping until commands resume.
@@ -150,11 +162,7 @@ controller_interface::return_type TeleopStreamController::update(
 
     const double kd = timed_out_ ?
       std::min(params_.kd[i] * params_.timeout_kd_scale, 5.0) : params_.kd[i];
-    command_handles_.position[i].get().set_value(smoothed_[i]);
-    command_handles_.velocity[i].get().set_value(limiters_[i].velocity);
-    command_handles_.kp[i].get().set_value(params_.kp[i]);
-    command_handles_.kd[i].get().set_value(kd);
-    command_handles_.effort[i].get().set_value(0.0);
+    command_handles_.write(i, smoothed_[i], limiters_[i].velocity, params_.kp[i], kd, 0.0);
   }
   return controller_interface::return_type::OK;
 }

@@ -50,5 +50,5 @@ The 5 custom arm controllers below each claim the full MIT tuple of `joint1` to 
 
 ## 3. Real-time and safety conventions
 
-- **Allocation-free real-time loop**: `update()` does no dynamic memory allocation and does not block on locks. Non-RT callbacks pass commands through `realtime_tools::RealtimeBuffer`, states are published with `RealtimePublisher`, and parameters are updated at runtime with `generate_parameter_library`.
+- **Allocation-free real-time loop**: `update()` does no dynamic memory allocation and does not block on locks. Non-RT callbacks pass commands through `realtime_tools::RealtimeThreadSafeBox`, states are published with `RealtimePublisher`, and parameters are updated at runtime with `generate_parameter_library`.
 - **Smooth activation / deactivation**: `on_activate()` initializes the references from the current joint states to prevent jumps. `on_deactivate()` and the hardware `perform_command_mode_switch()` both reset the released interfaces to `NaN` (double protection).

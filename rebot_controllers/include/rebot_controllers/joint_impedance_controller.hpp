@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "controller_interface/chainable_controller_interface.hpp"
-#include "realtime_tools/realtime_buffer.hpp"
+#include "realtime_tools/realtime_thread_safe_box.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 
 #include "rebot_controllers/kdl_gravity.hpp"
@@ -57,7 +57,8 @@ public:
     const rclcpp_lifecycle::State & previous_state) override;
 
 protected:
-  std::vector<hardware_interface::CommandInterface> on_export_reference_interfaces() override;
+  std::vector<hardware_interface::CommandInterface::SharedPtr>
+  on_export_reference_interfaces_list() override;
   controller_interface::return_type update_reference_from_subscribers(
     const rclcpp::Time & time, const rclcpp::Duration & period) override;
   controller_interface::return_type update_and_write_commands(
@@ -68,7 +69,9 @@ protected:
   bool software_mode_{false};
 
   rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr reference_sub_;
-  realtime_tools::RealtimeBuffer<std::shared_ptr<std::vector<double>>> reference_buffer_;
+  /// Last topic reference; empty until the first message arrives.
+  realtime_tools::RealtimeThreadSafeBox<std::vector<double>> reference_box_;
+  std::vector<double> q_ref_;
 
   KdlGravity gravity_;
   bool use_gravity_ff_{false};

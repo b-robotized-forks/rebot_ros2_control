@@ -22,7 +22,9 @@
 
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "controller_interface/helpers.hpp"
@@ -69,6 +71,16 @@ struct MitCommandHandles
   std::vector<CmdRef> kd;
   std::vector<CmdRef> effort;
 
+  /// Call in on_configure(): get_ordered_interfaces() needs the reserved memory.
+  void reserve(size_t joint_count)
+  {
+    position.reserve(joint_count);
+    velocity.reserve(joint_count);
+    kp.reserve(joint_count);
+    kd.reserve(joint_count);
+    effort.reserve(joint_count);
+  }
+
   bool assign(
     std::vector<hardware_interface::LoanedCommandInterface> & command_interfaces,
     const std::vector<std::string> & joints, bool with_position_velocity = true)
@@ -99,16 +111,32 @@ struct MitCommandHandles
     effort.clear();
   }
 
+  /// Write the 5 command values of one joint.
+  void write(
+    size_t joint, double position_ref, double velocity_ref, double kp_ref, double kd_ref,
+    double effort_ref)
+  {
+    write_value(position[joint], position_ref);
+    write_value(velocity[joint], velocity_ref);
+    write_value(kp[joint], kp_ref);
+    write_value(kd[joint], kd_ref);
+    write_value(effort[joint], effort_ref);
+  }
+
   /// Write the NaN sentinel everywhere: the hardware falls back to
   /// "hold position with URDF-default gains, zero feed-forward". Called on
   /// deactivation so controller switching is torque-jump free.
   void write_safe_defaults()
   {
-    for (auto & handle : position) {handle.get().set_value(kNaN);}
-    for (auto & handle : velocity) {handle.get().set_value(kNaN);}
-    for (auto & handle : kp) {handle.get().set_value(kNaN);}
-    for (auto & handle : kd) {handle.get().set_value(kNaN);}
-    for (auto & handle : effort) {handle.get().set_value(kNaN);}
+    for (size_t i = 0; i < position.size(); ++i) {write(i, kNaN, kNaN, kNaN, kNaN, kNaN);}
+  }
+
+private:
+  /// If the write fails, the interface keeps its last value. The loaned interface counts the
+  /// failures and prints them when it is released.
+  static void write_value(CmdRef & handle, double value)
+  {
+    std::ignore = handle.get().set_value(value);
   }
 };
 
@@ -120,6 +148,14 @@ struct JointStateHandles
   std::vector<StateRef> position;
   std::vector<StateRef> velocity;
   std::vector<StateRef> effort;
+
+  /// Call in on_configure(): get_ordered_interfaces() needs the reserved memory.
+  void reserve(size_t joint_count)
+  {
+    position.reserve(joint_count);
+    velocity.reserve(joint_count);
+    effort.reserve(joint_count);
+  }
 
   bool assign(
     std::vector<hardware_interface::LoanedStateInterface> & state_interfaces,
@@ -143,6 +179,23 @@ struct JointStateHandles
     effort.clear();
   }
 };
+
+/// Read one state value per joint. A value that cannot be read keeps its last value.
+/// Returns true when all values were read.
+inline bool read_values(
+  const std::vector<JointStateHandles::StateRef> & handles, std::vector<double> & values)
+{
+  bool all_read = true;
+  for (size_t i = 0; i < handles.size(); ++i) {
+    const std::optional<double> value = handles[i].get().get_optional();
+    if (value.has_value()) {
+      values[i] = value.value();
+    } else {
+      all_read = false;
+    }
+  }
+  return all_read;
+}
 
 /// State-interface name list (position + velocity + effort).
 inline std::vector<std::string> pos_vel_state_interface_names(

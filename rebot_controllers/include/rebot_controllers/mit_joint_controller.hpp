@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "controller_interface/controller_interface.hpp"
-#include "realtime_tools/realtime_buffer.hpp"
+#include "realtime_tools/realtime_thread_safe_box.hpp"
 
 #include "rebot_controllers/mit_interface_helpers.hpp"
 #include "rebot_msgs/msg/mit_joint_command.hpp"
@@ -32,7 +32,7 @@ namespace rebot_controllers
 
 /// MIT-mode passthrough controller: forwards the full Damiao five-tuple
 /// (position, velocity, kp, kd, effort) from a rebot_msgs/MitJointCommand
-/// topic to the hardware through a RealtimeBuffer. Capability base for the
+/// topic to the hardware through a RealtimeThreadSafeBox. Capability base for the
 /// rest of the stack (see docs/controllers_design.md).
 class MitJointController : public controller_interface::ControllerInterface
 {
@@ -59,7 +59,8 @@ protected:
     std::vector<double> kp;
     std::vector<double> kd;
     std::vector<double> effort;
-    rclcpp::Time stamp;
+    rclcpp::Time stamp = rclcpp::Time(0);
+    bool received{false};
   };
 
   void command_callback(const rebot_msgs::msg::MitJointCommand & msg);
@@ -68,7 +69,8 @@ protected:
   mit_joint_controller::Params params_;
 
   rclcpp::Subscription<rebot_msgs::msg::MitJointCommand>::SharedPtr command_sub_;
-  realtime_tools::RealtimeBuffer<std::shared_ptr<Command>> command_buffer_;
+  realtime_tools::RealtimeThreadSafeBox<Command> command_box_;
+  Command command_;  ///< Last command, only used in update(); preallocated.
 
   MitCommandHandles command_handles_;
   JointStateHandles state_handles_;

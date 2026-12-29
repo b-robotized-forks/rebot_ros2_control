@@ -16,8 +16,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace rebot_controllers
@@ -58,6 +60,8 @@ controller_interface::CallbackReturn JointImpedanceController::on_configure(
     RCLCPP_ERROR(get_node()->get_logger(), "'joints' parameter is empty");
     return controller_interface::CallbackReturn::ERROR;
   }
+  command_handles_.reserve(n);
+  state_handles_.reserve(n);
   if (params_.stiffness.size() != n || params_.damping.size() != n) {
     RCLCPP_ERROR(
       get_node()->get_logger(), "'stiffness' and 'damping' must have one entry per joint");
@@ -105,6 +109,7 @@ controller_interface::CallbackReturn JointImpedanceController::on_configure(
     }
   }
 
+  q_ref_.assign(n, kNaN);
   q_.assign(n, 0.0);
   qd_.assign(n, 0.0);
   g_tau_.assign(n, 0.0);
@@ -113,24 +118,21 @@ controller_interface::CallbackReturn JointImpedanceController::on_configure(
     "~/reference", rclcpp::SystemDefaultsQoS(),
     [this](const std_msgs::msg::Float64MultiArray & msg) {
       if (msg.data.size() != params_.joints.size()) {return;}
-      reference_buffer_.writeFromNonRT(std::make_shared<std::vector<double>>(msg.data));
+      reference_box_.set(msg.data);
     });
 
   return controller_interface::CallbackReturn::SUCCESS;
 }
 
-std::vector<hardware_interface::CommandInterface>
-JointImpedanceController::on_export_reference_interfaces()
+std::vector<hardware_interface::CommandInterface::SharedPtr>
+JointImpedanceController::on_export_reference_interfaces_list()
 {
-  const size_t n = params_.joints.size();
-  reference_interfaces_.assign(n, kNaN);
-  std::vector<hardware_interface::CommandInterface> interfaces;
-  interfaces.reserve(n);
-  for (size_t i = 0; i < n; ++i) {
-    interfaces.emplace_back(
-      get_node()->get_name(),
-      params_.joints[i] + "/" + hardware_interface::HW_IF_POSITION,
-      &reference_interfaces_[i]);
+  std::vector<hardware_interface::CommandInterface::SharedPtr> interfaces;
+  interfaces.reserve(params_.joints.size());
+  for (const auto & joint : params_.joints) {
+    interfaces.push_back(
+      std::make_shared<hardware_interface::CommandInterface>(
+        get_node()->get_name(), joint + "/" + hardware_interface::HW_IF_POSITION));
   }
   return interfaces;
 }
@@ -144,11 +146,19 @@ controller_interface::CallbackReturn JointImpedanceController::on_activate(
     RCLCPP_ERROR(get_node()->get_logger(), "Failed to order command/state interfaces");
     return controller_interface::CallbackReturn::ERROR;
   }
+  if (!read_values(state_handles_.position, q_) || !read_values(state_handles_.velocity, qd_)) {
+    RCLCPP_ERROR(get_node()->get_logger(), "Failed to read the joint states");
+    return controller_interface::CallbackReturn::ERROR;
+  }
   // Reference = current position at activation (no jump).
   for (size_t i = 0; i < params_.joints.size(); ++i) {
-    reference_interfaces_[i] = state_handles_.position[i].get().get_value();
+    q_ref_[i] = q_[i];
+    if (!ordered_exported_reference_interfaces_[i]->set_value(q_[i])) {
+      RCLCPP_ERROR(get_node()->get_logger(), "Failed to set the initial references");
+      return controller_interface::CallbackReturn::ERROR;
+    }
   }
-  reference_buffer_.reset();
+  reference_box_.set(std::vector<double>{});
   return controller_interface::CallbackReturn::SUCCESS;
 }
 
@@ -165,12 +175,13 @@ controller_interface::return_type JointImpedanceController::update_reference_fro
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
   // Not chained: take the latest topic reference (if any).
-  const auto ref = *reference_buffer_.readFromRT();
-  if (ref) {
-    for (size_t i = 0; i < reference_interfaces_.size(); ++i) {
-      reference_interfaces_[i] = (*ref)[i];
-    }
-  }
+  // If a lock is taken, the last reference stays in use.
+  reference_box_.try_get(
+    [this](const std::vector<double> & reference) {
+      for (size_t i = 0; i < reference.size(); ++i) {
+        std::ignore = ordered_exported_reference_interfaces_[i]->set_value(reference[i]);
+      }
+    });
   return controller_interface::return_type::OK;
 }
 
@@ -182,15 +193,13 @@ controller_interface::return_type JointImpedanceController::update_and_write_com
   }
   const size_t n = params_.joints.size();
 
-  for (size_t i = 0; i < n; ++i) {
-    q_[i] = state_handles_.position[i].get().get_value();
-    qd_[i] = state_handles_.velocity[i].get().get_value();
-  }
+  read_values(state_handles_.position, q_);
+  read_values(state_handles_.velocity, qd_);
   if (use_gravity_ff_) {gravity_.compute(q_, g_tau_);}
 
   for (size_t i = 0; i < n; ++i) {
-    double q_ref = reference_interfaces_[i];
-    if (std::isnan(q_ref)) {q_ref = q_[i];}
+    q_ref_[i] = ordered_exported_reference_interfaces_[i]->get_optional().value_or(q_ref_[i]);
+    const double q_ref = std::isnan(q_ref_[i]) ? q_[i] : q_ref_[i];
     const double limit = params_.torque_limit_ratio * params_.rated_torques[i];
     const double g = use_gravity_ff_ ? g_tau_[i] : 0.0;
 
@@ -199,19 +208,12 @@ controller_interface::return_type JointImpedanceController::update_and_write_com
       const double tau = std::clamp(
         params_.stiffness[i] * (q_ref - q_[i]) - params_.damping[i] * qd_[i] + g,
         -limit, limit);
-      command_handles_.position[i].get().set_value(q_[i]);
-      command_handles_.velocity[i].get().set_value(0.0);
-      command_handles_.kp[i].get().set_value(0.0);
-      command_handles_.kd[i].get().set_value(0.0);
-      command_handles_.effort[i].get().set_value(tau);
+      command_handles_.write(i, q_[i], 0.0, 0.0, 0.0, tau);
     } else {
       // Onboard: the motor's MIT loop closes the impedance at current-loop
       // rate; software only supplies the gravity feed-forward.
-      command_handles_.position[i].get().set_value(q_ref);
-      command_handles_.velocity[i].get().set_value(0.0);
-      command_handles_.kp[i].get().set_value(params_.stiffness[i]);
-      command_handles_.kd[i].get().set_value(params_.damping[i]);
-      command_handles_.effort[i].get().set_value(std::clamp(g, -limit, limit));
+      command_handles_.write(
+        i, q_ref, 0.0, params_.stiffness[i], params_.damping[i], std::clamp(g, -limit, limit));
     }
   }
   return controller_interface::return_type::OK;

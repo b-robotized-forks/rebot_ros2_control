@@ -22,8 +22,8 @@
 #include "control_msgs/action/follow_joint_trajectory.hpp"
 #include "controller_interface/controller_interface.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
-#include "realtime_tools/realtime_buffer.hpp"
 #include "realtime_tools/realtime_server_goal_handle.hpp"
+#include "realtime_tools/realtime_thread_safe_box.hpp"
 
 #include "rebot_controllers/kdl_gravity.hpp"
 #include "rebot_controllers/mit_interface_helpers.hpp"
@@ -81,6 +81,9 @@ protected:
   rclcpp_action::CancelResponse cancel_callback(const std::shared_ptr<GoalHandle> goal_handle);
   void accepted_callback(std::shared_ptr<GoalHandle> goal_handle);
 
+  /// Pass a trajectory to update(). Only for the action callbacks (non-RT).
+  void set_trajectory(const std::shared_ptr<ActiveTrajectory> & trajectory);
+
   /// Switch to position-hold at the current measured position (RT context).
   void hold_current_position();
 
@@ -95,7 +98,10 @@ protected:
   mit_trajectory_controller::Params params_;
 
   rclcpp_action::Server<FollowJTraj>::SharedPtr action_server_;
-  realtime_tools::RealtimeBuffer<std::shared_ptr<ActiveTrajectory>> trajectory_buffer_;
+  realtime_tools::RealtimeThreadSafeBox<std::shared_ptr<ActiveTrajectory>> trajectory_box_;
+  std::shared_ptr<ActiveTrajectory> rt_trajectory_;  ///< Only used in update().
+  /// Keeps each trajectory until update() has released it: update() must not free memory.
+  std::vector<std::shared_ptr<ActiveTrajectory>> used_trajectories_;
   RealtimeGoalHandlePtr rt_active_goal_;
   rclcpp::TimerBase::SharedPtr goal_handle_timer_;
 

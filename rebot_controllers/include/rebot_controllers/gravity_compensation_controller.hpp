@@ -59,8 +59,8 @@ protected:
   std::vector<double> gravity_torques_;
 
   using TorqueMsg = std_msgs::msg::Float64MultiArray;
-  rclcpp::Publisher<TorqueMsg>::SharedPtr torque_pub_;
   std::unique_ptr<realtime_tools::RealtimePublisher<TorqueMsg>> rt_torque_pub_;
+  TorqueMsg torque_msg_;
 
   MitCommandHandles command_handles_;
   JointStateHandles state_handles_;

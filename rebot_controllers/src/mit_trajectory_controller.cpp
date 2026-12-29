@@ -93,6 +93,8 @@ controller_interface::CallbackReturn MitTrajectoryController::on_configure(
     RCLCPP_ERROR(get_node()->get_logger(), "'joints' parameter is empty");
     return controller_interface::CallbackReturn::ERROR;
   }
+  command_handles_.reserve(n);
+  state_handles_.reserve(n);
   if (params_.kp.size() != n || params_.kd.size() != n) {
     RCLCPP_ERROR(get_node()->get_logger(), "'kp' and 'kd' must have one entry per joint");
     return controller_interface::CallbackReturn::ERROR;
@@ -240,8 +242,7 @@ rclcpp_action::CancelResponse MitTrajectoryController::cancel_callback(
     // applies the hold. Publish the request before replacing the trajectory so
     // update() can never fall through to an activation-time hold reference.
     hold_requested_.store(true, std::memory_order_release);
-    auto hold = std::make_shared<ActiveTrajectory>();
-    trajectory_buffer_.writeFromNonRT(hold);
+    set_trajectory(std::make_shared<ActiveTrajectory>());
     auto result = std::make_shared<FollowJTraj::Result>();
     result->error_code = FollowJTraj::Result::SUCCESSFUL;
     result->error_string = "Trajectory canceled; holding measured position";
@@ -316,13 +317,27 @@ void MitTrajectoryController::accepted_callback(std::shared_ptr<GoalHandle> goal
   // setSucceeded/setAborted call is silently ignored.
   active->goal_handle->execute();
   rt_active_goal_ = active->goal_handle;
-  trajectory_buffer_.writeFromNonRT(active);
+  set_trajectory(active);
 
   // Keep this goal's non-RT pump alive through cancel/preemption. The active
   // pointer may be reset before setCanceled()/setAborted() is delivered.
   const auto goal_rt = active->goal_handle;
   goal_handle_timer_ = get_node()->create_wall_timer(
     std::chrono::milliseconds(50), [goal_rt]() {goal_rt->runNonRealtime();});
+}
+
+void MitTrajectoryController::set_trajectory(const std::shared_ptr<ActiveTrajectory> & trajectory)
+{
+  used_trajectories_.push_back(trajectory);
+  trajectory_box_.set([&trajectory](std::shared_ptr<ActiveTrajectory> & current) {
+      current = trajectory;
+    });
+  // Free the trajectories that only this list still holds.
+  used_trajectories_.erase(
+    std::remove_if(
+      used_trajectories_.begin(), used_trajectories_.end(),
+      [](const std::shared_ptr<ActiveTrajectory> & used) {return used.use_count() == 1;}),
+    used_trajectories_.end());
 }
 
 controller_interface::CallbackReturn MitTrajectoryController::on_activate(
@@ -334,12 +349,14 @@ controller_interface::CallbackReturn MitTrajectoryController::on_activate(
     RCLCPP_ERROR(get_node()->get_logger(), "Failed to order command/state interfaces");
     return controller_interface::CallbackReturn::ERROR;
   }
-  // Hold the current position until a goal arrives (no power-on jump).
-  for (size_t i = 0; i < params_.joints.size(); ++i) {
-    hold_position_[i] = state_handles_.position[i].get().get_value();
+  if (!read_values(state_handles_.position, q_) || !read_values(state_handles_.velocity, qd_)) {
+    RCLCPP_ERROR(get_node()->get_logger(), "Failed to read the joint states");
+    return controller_interface::CallbackReturn::ERROR;
   }
-  holding_ = true;
-  trajectory_buffer_.reset();
+  // Hold the current position until a goal arrives (no power-on jump).
+  hold_current_position();
+  trajectory_box_.set(nullptr);
+  rt_trajectory_.reset();
   hold_requested_.store(false, std::memory_order_release);
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -363,9 +380,7 @@ controller_interface::CallbackReturn MitTrajectoryController::on_deactivate(
 
 void MitTrajectoryController::hold_current_position()
 {
-  for (size_t i = 0; i < params_.joints.size(); ++i) {
-    hold_position_[i] = state_handles_.position[i].get().get_value();
-  }
+  std::copy(q_.begin(), q_.end(), hold_position_.begin());
   holding_ = true;
 }
 
@@ -386,20 +401,21 @@ controller_interface::return_type MitTrajectoryController::update(
   }
   const size_t n = params_.joints.size();
 
-  for (size_t i = 0; i < n; ++i) {
-    q_[i] = state_handles_.position[i].get().get_value();
-    qd_[i] = state_handles_.velocity[i].get().get_value();
-  }
+  read_values(state_handles_.position, q_);
+  read_values(state_handles_.velocity, qd_);
 
   if (hold_requested_.exchange(false, std::memory_order_acq_rel)) {
     hold_current_position();
   }
 
-  auto active_ptr = *trajectory_buffer_.readFromRT();
-  const bool has_traj = active_ptr && !active_ptr->trajectory.empty();
+  // If the box is locked, the last trajectory stays in use.
+  trajectory_box_.try_get([this](const std::shared_ptr<ActiveTrajectory> & trajectory) {
+      rt_trajectory_ = trajectory;
+    });
+  const bool has_traj = rt_trajectory_ && !rt_trajectory_->trajectory.empty();
 
   if (has_traj) {
-    auto & active = *active_ptr;
+    auto & active = *rt_trajectory_;
     if (!active.started) {
       active.start_time = time;
       active.started = true;
@@ -436,7 +452,7 @@ controller_interface::return_type MitTrajectoryController::update(
 
     // Path tolerance (during execution only). Note: goal-handle result
     // methods are RT-safe (deferred to the non-RT timer); the trajectory
-    // buffer is never written from this thread — `holding_` overrides the
+    // box is never written from this thread — `holding_` overrides the
     // sampled reference instead.
     if (!holding_ && !past_end && active.path_tolerance.size() == n) {
       for (size_t i = 0; i < n; ++i) {
@@ -537,9 +553,7 @@ controller_interface::return_type MitTrajectoryController::update(
       std::copy(qdd_ref_.begin(), qdd_ref_.end(), fb->desired.accelerations.begin());
       std::copy(q_.begin(), q_.end(), fb->actual.positions.begin());
       std::copy(qd_.begin(), qd_.end(), fb->actual.velocities.begin());
-      for (size_t i = 0; i < n; ++i) {
-        fb->actual.effort[i] = state_handles_.effort[i].get().get_value();
-      }
+      read_values(state_handles_.effort, fb->actual.effort);
       goal->setFeedback(fb);
     }
   }
@@ -562,11 +576,7 @@ controller_interface::return_type MitTrajectoryController::update(
       const double limit = params_.torque_limit_ratio * params_.rated_torques[i];
       tau = std::clamp(params_.gravity_scale * g_tau_[i], -limit, limit);
     }
-    command_handles_.position[i].get().set_value(q_ref_[i]);
-    command_handles_.velocity[i].get().set_value(qd_ref_[i]);
-    command_handles_.kp[i].get().set_value(params_.kp[i]);
-    command_handles_.kd[i].get().set_value(params_.kd[i]);
-    command_handles_.effort[i].get().set_value(tau);
+    command_handles_.write(i, q_ref_[i], qd_ref_[i], params_.kp[i], params_.kd[i], tau);
   }
   return controller_interface::return_type::OK;
 }

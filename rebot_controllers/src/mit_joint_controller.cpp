@@ -55,6 +55,15 @@ controller_interface::CallbackReturn MitJointController::on_configure(
     RCLCPP_ERROR(get_node()->get_logger(), "'joints' parameter is empty");
     return controller_interface::CallbackReturn::ERROR;
   }
+  command_handles_.reserve(params_.joints.size());
+  state_handles_.reserve(params_.joints.size());
+
+  const size_t n = params_.joints.size();
+  command_.position.assign(n, kNaN);
+  command_.velocity.assign(n, kNaN);
+  command_.kp.assign(n, kNaN);
+  command_.kd.assign(n, kNaN);
+  command_.effort.assign(n, kNaN);
 
   command_sub_ = get_node()->create_subscription<rebot_msgs::msg::MitJointCommand>(
     "~/commands", rclcpp::SystemDefaultsQoS(),
@@ -65,17 +74,18 @@ controller_interface::CallbackReturn MitJointController::on_configure(
 
 void MitJointController::command_callback(const rebot_msgs::msg::MitJointCommand & msg)
 {
-  // Non-RT thread: validate, reorder to controller joint order, push to the
-  // realtime buffer. Unknown joints are ignored; missing joints/fields stay
+  // Non-RT thread: validate, reorder to controller joint order, pass on to
+  // update(). Unknown joints are ignored; missing joints/fields stay
   // NaN ("not set" -> hardware defaults).
   const size_t n = params_.joints.size();
-  auto cmd = std::make_shared<Command>();
-  cmd->position.assign(n, kNaN);
-  cmd->velocity.assign(n, kNaN);
-  cmd->kp.assign(n, kNaN);
-  cmd->kd.assign(n, kNaN);
-  cmd->effort.assign(n, kNaN);
-  cmd->stamp = get_node()->now();
+  Command cmd;
+  cmd.position.assign(n, kNaN);
+  cmd.velocity.assign(n, kNaN);
+  cmd.kp.assign(n, kNaN);
+  cmd.kd.assign(n, kNaN);
+  cmd.effort.assign(n, kNaN);
+  cmd.stamp = get_node()->now();
+  cmd.received = true;
 
   auto field = [](const std::vector<double> & src, size_t j) {
       return j < src.size() ? src[j] : kNaN;
@@ -85,13 +95,13 @@ void MitJointController::command_callback(const rebot_msgs::msg::MitJointCommand
     const auto it = std::find(params_.joints.begin(), params_.joints.end(), msg.joint_names[j]);
     if (it == params_.joints.end()) {continue;}
     const size_t i = static_cast<size_t>(std::distance(params_.joints.begin(), it));
-    cmd->position[i] = field(msg.position, j);
-    cmd->velocity[i] = field(msg.velocity, j);
-    cmd->kp[i] = field(msg.kp, j);
-    cmd->kd[i] = field(msg.kd, j);
-    cmd->effort[i] = field(msg.effort, j);
+    cmd.position[i] = field(msg.position, j);
+    cmd.velocity[i] = field(msg.velocity, j);
+    cmd.kp[i] = field(msg.kp, j);
+    cmd.kd[i] = field(msg.kd, j);
+    cmd.effort[i] = field(msg.effort, j);
   }
-  command_buffer_.writeFromNonRT(cmd);
+  command_box_.set(cmd);
 }
 
 controller_interface::CallbackReturn MitJointController::on_activate(
@@ -105,7 +115,8 @@ controller_interface::CallbackReturn MitJointController::on_activate(
   }
   // No stale commands from a previous activation; hardware defaults hold
   // the current position until the first message arrives.
-  command_buffer_.reset();
+  command_box_.set(Command{});
+  command_.received = false;
   command_handles_.write_safe_defaults();
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -126,23 +137,25 @@ controller_interface::return_type MitJointController::update(
     params_ = param_listener_->get_params();
   }
 
-  const auto cmd = *command_buffer_.readFromRT();
-  if (!cmd) {
+  // If the box is locked, the last command stays in use.
+  command_box_.try_get(
+    [this](const Command & command) {
+      if (command.received) {command_ = command;}
+    });
+  if (!command_.received) {
     return controller_interface::return_type::OK;  // hardware defaults hold
   }
   if (params_.command_timeout > 0.0 &&
-    (time - cmd->stamp).seconds() > params_.command_timeout)
+    (time - command_.stamp).seconds() > params_.command_timeout)
   {
     command_handles_.write_safe_defaults();
     return controller_interface::return_type::OK;
   }
 
   for (size_t i = 0; i < params_.joints.size(); ++i) {
-    command_handles_.position[i].get().set_value(cmd->position[i]);
-    command_handles_.velocity[i].get().set_value(cmd->velocity[i]);
-    command_handles_.kp[i].get().set_value(cmd->kp[i]);
-    command_handles_.kd[i].get().set_value(cmd->kd[i]);
-    command_handles_.effort[i].get().set_value(cmd->effort[i]);
+    command_handles_.write(
+      i, command_.position[i], command_.velocity[i], command_.kp[i], command_.kd[i],
+      command_.effort[i]);
   }
   return controller_interface::return_type::OK;
 }

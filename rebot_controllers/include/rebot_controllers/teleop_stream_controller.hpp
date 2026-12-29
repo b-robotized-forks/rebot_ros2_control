@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "controller_interface/controller_interface.hpp"
-#include "realtime_tools/realtime_buffer.hpp"
+#include "realtime_tools/realtime_thread_safe_box.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 
 #include "rebot_controllers/mit_interface_helpers.hpp"
@@ -56,14 +56,16 @@ protected:
   struct StampedTarget
   {
     std::vector<double> positions;
-    rclcpp::Time stamp;
+    rclcpp::Time stamp = rclcpp::Time(0);
+    bool received{false};
   };
 
   std::shared_ptr<teleop_stream_controller::ParamListener> param_listener_;
   teleop_stream_controller::Params params_;
 
   rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr command_sub_;
-  realtime_tools::RealtimeBuffer<std::shared_ptr<StampedTarget>> target_buffer_;
+  realtime_tools::RealtimeThreadSafeBox<StampedTarget> target_box_;
+  StampedTarget latest_;  ///< Last target, only used in update(); preallocated.
 
   std::vector<RateLimiter> limiters_;
   std::vector<double> smoothed_;   ///< current smoothed command
